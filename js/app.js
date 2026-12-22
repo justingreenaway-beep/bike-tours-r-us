@@ -2,7 +2,7 @@
    Tours live in Firestore: tours/{tourId} with days, stops, bakeries, nights and announcements sub-collections.
    Editors (set once in Firestore at admins/editors) see the Plan tab; riders see published tours they're a member of. */
 'use strict';
-const APP_VERSION='5.7';
+const APP_VERSION='5.8';
 const $=(q,r=document)=>r.querySelector(q), $$=(q,r=document)=>[...r.querySelectorAll(q)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const COLOURS=['blue','orange','green','purple','red'];
@@ -632,9 +632,53 @@ function planBrief(){
   return `<h2>Tour brief</h2><div class="card"><p class="muted" style="margin:0 0 6px;font-size:14px">The cards at the bottom of the roadbook: meeting point, fuel rule, cornerman, kit and so on.</p>
     <div class="rlist flush" data-rlist="brief">${B.map((c,i)=>{ const txt=[...(c.p||[]),...(c.li||[])].join(' ');
       return rrowHtml({kind:'brief',rid:i,grip:true,title:esc(c.h||'Untitled'),sub:esc(txt.length>90?txt.slice(0,90)+'…':txt),
-        warns:txt?[]:['No text yet'],open:`data-editbrief="${i}"`,menu:`brief|${i}`}); }).join('')||'<p class="muted">No brief yet.</p>'}</div>
-    <div class="planbar"><button type="button" class="btn primary small" data-act="addbrief">+ Add card</button>${!B.length&&shownTours().some(t=>t.id!==S.tourId&&(t.brief||[]).length)?'<button type="button" class="btn small" data-act="copybrief">Copy from another tour</button>':''}</div></div>`+(RIDE()&&feat('checklist')?planChecklist():'');
+        warns:!txt?['No text yet']:BRIEF_HOLE.test(c.h+' '+txt)?['Fill in the [square bracket] parts']:[],open:`data-editbrief="${i}"`,menu:`brief|${i}`}); }).join('')||'<p class="muted">No brief yet. Start with the suggested cards (meeting point, fuel rule, riding as a group, what to do if something goes wrong, bike prep and more), then change them to suit.</p>'}</div>
+    <div class="planbar">${(()=>{ const have=new Set(B.map(c=>lc(c.h))), left=briefSuggest(S.tour).filter(c=>!have.has(lc(c.h))).length; return left?`<button type="button" class="btn ${B.length?'':'primary '}small" data-act="sugbrief">${B.length?`Suggested cards (${left})`:'Add suggested cards'}</button>`:''; })()}<button type="button" class="btn ${B.length?'primary ':''}small" data-act="addbrief">+ Add card</button>${!B.length&&shownTours().some(t=>t.id!==S.tourId&&(t.brief||[]).length)?'<button type="button" class="btn small" data-act="copybrief">Copy from another tour</button>':''}</div></div>`+(RIDE()&&feat('checklist')?planChecklist():'');
 }
+/* v5.8: suggested brief cards. New blank tours start with them; Plan > Brief offers them (all, or the ones not added yet).
+   They're filled in from the tour where it can (meeting point, leave time, fuel rule and fuel stops, beds) and become
+   ordinary cards: editors change or delete them like any other. Anything still to fill in is in [square brackets],
+   and Plan > Brief flags it. */
+const BRIEF_HOLE=/\[[^\]]+\]/;
+function briefSuggest(T){ T=T||S.tour||{}; const day=T.kind==='day', fr=Number(T.fuelRangeKm)||0;
+  const gd=(typeof daysSorted==='function'&&S.tour===T?daysSorted():[]).filter(d=>d.kind!=='solo');
+  const first=gd[0]?stopsOf(gd[0].id)[0]:null, dep=first&&(first.depart||first.arrive);
+  const fuelDays=gd.map(d=>({d,f:stopsOf(d.id).filter(s=>(s.tags||[]).includes('Fuel')).map(s=>s.town)})).filter(x=>x.f.length);
+  const beds=day||!feat('nights')?[]:gd.flatMap(d=>nightsOf(d.id).map(n=>[n.place,n.address].filter(Boolean).join(', '))).filter(Boolean);
+  const out=[
+    {h:'Meet',p:[`${T.meet||(first&&first.town)||'[Where we meet]'}. ${dep?`Kickstands up at ${t12(dep)}, so be there 20 minutes early.`:'[Time we leave], so be there 20 minutes early.'} Arrive with a full tank.`],li:[]},
+    ...(fr?[{h:'Fuel rule',p:[`The longest gap between fuel stops is ${fr} km. Fill up at every fuel stop, even if you think you don’t need to. If your range is shorter, tell the leader and set it in your profile so the app warns you.`],
+      li:gd.length>1?fuelDays.map(x=>`${x.d.label}: ${x.f.join(', ')}`):[]}]:[]),
+    {h:'Riding as a group',p:['We ride the corner marker system, so nobody needs to keep the bike in front in sight.'],li:[
+      'The leader sets the pace and isn’t overtaken.',
+      'The sweep rides at the back and doesn’t pass anyone.',
+      'At a turn, the rider behind the leader stops where the riders coming up can see them, points the way, and waits for the sweep before rejoining in front of them.',
+      'Staggered on straight roads, single file through corners, and keep a two-second gap.',
+      'Ride your own ride. If the pace is too quick, let it go; we’ll wait.']},
+    {h:'If something goes wrong',li:[
+      'Pull over somewhere safe and visible. The sweep stops with anyone who stops.',
+      'Crash or injury: call 000 first, then the leader. Don’t move an injured rider.',
+      'Breakdown or puncture: the sweep stays with you and calls ahead.',
+      'Lost: stop where you are and call the leader. Don’t keep riding to catch up.',
+      'Put your emergency contact and medical details in your profile, so the crew has them.']},
+    ...(beds.length?[{h:'Beds',p:['Room lists are in the roadbook under each night.'],li:beds}]:[]),
+    {h:'Bike prep',p:[`Get these sorted before ${day?'the ride':'the tour'}:`],li:['Tyres: tread, pressures, no nails','Chain or belt adjusted and lubed','Oil and coolant topped up','Brake pads and fluid','Lights, indicators and horn','Battery charged; comms and nav charged too','Registration current']},
+    {h:'What to bring',li:[day?'Licence, phone and a charger':'Licence, rego papers and a phone charger','Wet weather gear and a warm layer','Earplugs, sunscreen and water','Puncture kit, basic tools and a first aid kit',...(day?[]:['Any medication, and enough for an extra day'])]},
+    {h:'Using the app',li:['The roadbook has every stop. Tap Navigate to open your maps app.','Tap “We’re here” at a stop so everyone knows where the group is.','On Today, share your location while you ride so the crew can find you.','Post updates and photos in the Crew tab.']}
+  ];
+  return out; }
+function briefSuggestDialog(){ const have=new Set((S.tour.brief||[]).map(c=>lc(c.h))), sug=briefSuggest(S.tour);
+  dlg(`<h3>Suggested brief cards</h3><p class="muted" style="margin:-2px 0 10px">Filled in from this tour where the app can. Once added, they’re yours to change or delete. Anything in [square brackets] still needs filling in.</p>
+    <div class="sugcards">${sug.map((c,i)=>{ const got=have.has(lc(c.h)), txt=[...(c.p||[]),...(c.li||[])].join(' ');
+      return `<label class="sugcard${got?' got':''}"><input type="checkbox" name="sbc" value="${i}"${got?' disabled':' checked'}><span><b>${esc(c.h)}</b><small>${got?'Already in the brief':esc(txt.length>120?txt.slice(0,120)+'…':txt)}</small></span></label>`; }).join('')}</div>
+    <div class="dbtns"><button type="button" class="btn primary" data-sugbrief>Add the ticked cards</button><button type="button" class="btn" data-close>Cancel</button></div>`); }
+document.addEventListener('click',e=>{
+  if(e.target.closest('[data-act="sugbrief"]')){ briefSuggestDialog(); return; }
+  if(!e.target.closest('[data-sugbrief]'))return;
+  const sug=briefSuggest(S.tour), pick=$$('#dlg input[name="sbc"]:checked').map(x=>sug[+x.value]).filter(Boolean);
+  if(!pick.length){ dlgError('Tick at least one card.'); return; }
+  const brief=[...(S.tour.brief||[]),...pick.map(c=>({h:c.h,p:c.p||[],li:c.li||[]}))];
+  save(()=>FB.update(`tours/${S.tourId}`,{brief,...stamp()}),`${pick.length} card${pick.length===1?'':'s'} added. Tap one to change it.`); });
 function briefDialog(i){
   const isNew=i==null, c=isNew?{}:(S.tour.brief||[])[i]||{};
   dlg(`<h3>${isNew?'Add a brief card':'Edit brief card'}</h3>${field('Heading','h',c.h,{ph:'e.g. Fuel rule'})}
@@ -1100,7 +1144,7 @@ async function doDelete(spec){
 async function createTour(id,base,fromId){
   const ops=[]; const now=stamp();
   const meC={name:myCrewName(),email:S.user.email};
-  let tour={name:base.name,year:base.year,kind:base.kind||'multi',...(base.kind==='day'?{features:{...DAY_RIDE_OFF}}:{}),subtitle:'',startDate:base.startDate||'',status:'draft',crew:[meC],memberEmails:[S.user.email],roles:[],brief:[],meet:'',fuelRangeKm:183,ownerUid:S.user.uid,ownerEmail:S.user.email,editors:[S.user.email],createdAt:FB.now(),...now};
+  let tour={name:base.name,year:base.year,kind:base.kind||'multi',...(base.kind==='day'?{features:{...DAY_RIDE_OFF}}:{}),subtitle:'',startDate:base.startDate||'',status:'draft',crew:[meC],memberEmails:[S.user.email],roles:[],brief:briefSuggest({kind:base.kind||'multi',fuelRangeKm:183}),meet:'',fuelRangeKm:183,ownerUid:S.user.uid,ownerEmail:S.user.email,editors:[S.user.email],createdAt:FB.now(),...now};
   if(fromId){
     const src=S.tours.find(t=>t.id===fromId)||{};
     const sc=(src.crew||[]).slice(); if(!sc.some(c=>lc(c.email)===S.user.email))sc.push(meC);
