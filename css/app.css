@@ -1353,3 +1353,12 @@ details.sfmore summary,details.bakmap summary{text-decoration:underline;text-dec
 .lkmain small{color:var(--color-text-muted);font-size:12.5px}
 .lk span{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--c);color:#fff;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35);font:600 12px/1 var(--font-sans);box-sizing:border-box}
 .lk span.stale{opacity:.55}
+
+/* v5.8: suggested brief cards */
+.sugcards{display:flex;flex-direction:column;margin:0 0 6px}
+.sugcard{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--color-border);cursor:pointer}
+.sugcard:first-child{border-top:0}
+.sugcard input{margin-top:3px;width:20px;height:20px;flex:none;accent-color:var(--color-text)}
+.sugcard span{display:flex;flex-direction:column;min-width:0}
+.sugcard small{color:var(--color-text-muted);font-size:12.5px;line-height:1.4}
+.sugcard.got{opacity:.55;cursor:default}
