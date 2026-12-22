@@ -6,7 +6,16 @@
 'use strict';
 const DWELL={'Coffee':20,'Breakfast':30,'Fuel':10,'Bakery stop':25,'Lunch':45,'Shake a leg':10,'Look around':20,'Ride through':0,'Start':0,'Overnight':0,'Finish':0,'Meet up':30,'Split':0};
 const COMMON_TAGS=['Start','Coffee','Breakfast','Fuel','Bakery stop','Lunch','Overnight'];
-const dwellOf=tags=>{ const t=(tags||[]).filter(x=>DWELL[x]!=null); return t.length?Math.max(...t.map(x=>DWELL[x])):15; };
+/* v5.6: coffee, fuel and lunch stop lengths are set per tour (tour.breaks {Coffee,Fuel,Lunch} minutes; missing = DWELL) */
+const BREAK_KEYS=['Coffee','Fuel','Lunch'];
+const breakMin=k=>{ const b=(S.tour&&S.tour.breaks)||{}, v=b[k]; return v!=null&&v!==''&&isFinite(v)&&+v>=0?+v:DWELL[k]; };
+const dwell1=x=>BREAK_KEYS.includes(x)?breakMin(x):DWELL[x];
+const dwellOf=tags=>{ const t=(tags||[]).filter(x=>DWELL[x]!=null); return t.length?Math.max(...t.map(dwell1)):15; };
+/* v5.6: a stop's times are worked out unless they were set by hand (timeMode 'manual'). Stops from before v5.6 have no
+   timeMode: any with a time keep it (treated as set by hand), the rest are worked out. */
+const timeManual=s=>!!s&&(s.timeMode==='manual'||(s.timeMode!=='auto'&&!!(s.arrive||s.depart)));
+const NO_LEAVE=['Ride through','Overnight','Finish'];
+const r5=m=>Math.round(m/5)*5;
 const toMin=hm=>{ if(!hm)return null; const [h,m]=String(hm).split(':').map(Number); return isFinite(h)?h*60+(m||0):null; };
 const toHM=m=>m==null?'':`${pad(Math.floor(m/60)%24)}:${pad(Math.round(m%60))}`;
 const leaveOf=s=>s?(toMin(s.depart)??(toMin(s.arrive)!=null?toMin(s.arrive)+dwellOf(s.tags):null)):null;
@@ -19,16 +28,22 @@ async function autoEstimate(dayId){
   try{
     // v4.27: every path (group x option) is routed; stop.kmBy and day.paths hold each path's figures. The first path also fills
     // the older single fields (day.km/ride/total/line, stop.km), and on a two-option day without groups, day.alt as before.
-    const ops=[], now=stamp(), dd={}, stopKm={}, kmBy={}, paths={}, P=dayPaths(day), multi=P.length>1, G=dayGroups(day); let primary=false;
+    const ops=[], now=stamp(), dd={}, stopKm={}, kmBy={}, paths={}, P=dayPaths(day), multi=P.length>1, G=dayGroups(day), times={}; let primary=false;
     for(const p of P){
       const st=stopsOf(day.id,p.opt,p.grp), pts=st.filter(hasLL); if(pts.length<2)continue;
       const R=await routeVia(pts); let km=0;
       pts.forEach((s,i)=>{ if(i)km+=R.legs[i-1].km; const k=Math.round(km); if(stopKm[s.id]==null)stopKm[s.id]=k; (kmBy[s.id]=kmBy[s.id]||{})[p.key]=k; });
       const mi=pts.findIndex(s=>!s.group&&(s.tags||[]).includes('Meet up')); let toMeet=null;
       if(p.grp&&mi>0)toMeet=R.legs.slice(0,mi).reduce((a,l)=>a+l.min,0)+pts.slice(1,mi).reduce((a,s)=>a+(toMin(s.arrive)!=null&&toMin(s.depart)!=null?Math.max(0,toMin(s.depart)-toMin(s.arrive)):dwellOf(s.tags)),0);
+      // v5.6: times along this path: each worked-out stop arrives when the one before leaves plus the riding time
+      if(!day.fixedFigures){ let t=null;
+        pts.forEach((x,i)=>{ if(timeManual(x)){ t=leaveOf(x); return; } if(times[x.id]){ t=times[x.id].leave; return; }
+          if(!i){ if(p.grp){ const L=suggestLeave(day,p.grp,p.opt); t=L?L.t:null; } return; }
+          if(t==null)return; const a=r5(t+R.legs[i-1].min), tg=x.tags||[], end=i===pts.length-1||tg.some(k=>NO_LEAVE.includes(k)), d=end?null:a+dwellOf(tg);
+          times[x.id]={arrive:toHM(a),depart:d==null?null:toHM(d),leave:d??a}; t=d??a; }); }
       const first=st[0], last=st[st.length-1]; let start=leaveOf(first);
       if(start==null&&toMeet!=null&&toMin(pts[mi].arrive)!=null)start=toMin(pts[mi].arrive)-toMeet;
-      const span=start!=null&&toMin(last.arrive)!=null?toMin(last.arrive)-start:null;
+      const lastA=toMin(times[last.id]?times[last.id].arrive:last.arrive), span=start!=null&&lastA!=null?lastA-start:null;
       const fig={km:String(Math.round(R.km)),ride:fmtDur(R.min),...(span&&span>0?{total:fmtDur(span)}:{})};
       if(multi)paths[p.key]={...fig,line:R.line,lineKey:lineKey(pts),toMeet:toMeet!=null?Math.round(toMeet):null,meetId:toMeet!=null?pts[mi].id:null};
       if(!G.length&&p.opt===2&&day.alt)Object.assign(dd,{alt:{...day.alt,...(day.fixedFigures?{}:fig)},altLine:R.line,altLineKey:lineKey(pts)});
@@ -37,6 +52,8 @@ async function autoEstimate(dayId){
     Object.entries(stopKm).forEach(([id,km])=>{ const s=S.stops.find(x=>x.id===id); if(!s)return;
       const kb=multi?kmBy[id]:null, kbChanged=kb&&Object.entries(kb).some(([k,v])=>!s.kmBy||s.kmBy[k]!==v);
       if(Number(s.km)!==km||s.km==null||kbChanged)ops.push({op:'set',path:tp('stops',id),data:{km,...(kb?{kmBy:kb}:{})},merge:true}); });
+    Object.entries(times).forEach(([id,T])=>{ const x=S.stops.find(y=>y.id===id); if(!x)return;
+      if((x.arrive||null)!==T.arrive||(x.depart||null)!==T.depart||x.timeMode!=='auto')ops.push({op:'set',path:tp('stops',id),data:{arrive:T.arrive,depart:T.depart,timeMode:'auto'},merge:true}); });
     const pathsChanged=multi&&Object.entries(paths).some(([k,v])=>JSON.stringify(v)!==JSON.stringify((day.paths||{})[k]&&Object.fromEntries(Object.keys(v).map(x=>[x,day.paths[k][x]??null]))));
     if(multi)dd.paths=paths;
     if(Object.keys(dd).length&&(dd.lineKey!==day.lineKey||dd.km!==day.km||dd.total!==day.total||pathsChanged||ops.length))ops.push({op:'set',path:tp('days',dayId),data:{...dd,...now},merge:true});
@@ -61,7 +78,7 @@ function stopWarnings(day,optOnly){ // stopId -> [warnings], checked along every
     st.forEach((s,i)=>{
       if(!hasLL(s))add(s.id,'📍 No location: distances skip it');
       const t=s.tags||[], timed=s.arrive||s.depart||s.timeNote;
-      if(!timed&&!t.includes('Ride through')&&!(i===0&&p.grp&&suggestLeave(day,p.grp,p.opt)))add(s.id,'⏱ No time set');
+      if(!timed&&!t.includes('Ride through')&&!(i===0&&p.grp&&suggestLeave(day,p.grp,p.opt)))add(s.id,i===0?'⏱ Set a leave time: the other times are worked out from it':'⏱ No time yet: it’s worked out once this stop and the one before have a location');
       if(prev){ const pl=leaveOf(prev), a=toMin(s.arrive); if(pl!=null&&a!=null&&a<pl)add(s.id,`⏱ Arrives before ${prev.town} leaves (${t12(toHM(pl))})${s.group?'':who}`); }
       if(toMin(s.arrive)!=null&&toMin(s.depart)!=null&&toMin(s.depart)<toMin(s.arrive))add(s.id,'⏱ Departs before it arrives');
       if(i&&rule&&km(s)!=null&&fuelAt&&km(fuelAt)!=null&&(t.includes('Fuel')||i===st.length-1)){
@@ -88,6 +105,8 @@ function planRoute(days,L){
   const num={}; (G.length?G.map(g=>g.id):[undefined]).forEach((g,k)=>stopsOf(day.id,popt,g).forEach((s,i)=>{ if(num[s.id]==null)num[s.id]=i+1; }));
   const laneKey=s=>pathKey(G.length?(s.group||G[0].id):undefined,popt);
   const leaveHint={}; G.forEach(g=>{ const L=suggestLeave(day,g.id,popt), f=stopsOf(day.id,popt,g.id)[0]; if(L&&f&&f.group===g.id&&!f.arrive&&!f.depart)leaveHint[f.id]=`leave about ${t12(toHM(L.t))} (worked back from the meet-up)`; });
+  const firstIds=new Set((G.length?G.map(g=>g.id):[undefined]).map(g=>(stopsOf(day.id,popt,g)[0]||{}).id).filter(Boolean));
+  const byHand=day.fixedFigures?[]:st.filter(s=>!firstIds.has(s.id)&&timeManual(s));
   const solo=day.kind==='solo';
   h+=`<h2 style="color:var(--${col})">${esc(day.label)}: ${esc(day.title||'Untitled')}</h2>
     <p class="muted" style="margin:-6px 0 8px;font-size:13.5px">${dt?esc(longDate(dt))+' · ':''}${figs?figs+' · ':''}${st.length} stop${st.length===1?'':'s'}</p>
@@ -103,9 +122,10 @@ function planRoute(days,L){
       return `${i&&!L&&!selOn('stop')?`<button type="button" class="rins" data-insert="${esc(st[i-1].id)}">+ Add stop here</button>`:''}${hd}
       <div class="rrow" data-rid="${esc(s.id)}"${g?` style="--c:var(--${esc(g.colour||'blue')})"`:''}>${selOn('stop')||L?'':`<span class="grip" data-grip="stop" aria-label="Drag to reorder">≡</span>`}<span class="rnum${big?' big':''}">${num[s.id]||i+1}</span>
         <div class="rmain" data-editstop="${esc(s.id)}"><b>${esc(s.town||'Unnamed stop')}${(s.tags||[]).filter(t=>TAG_PILL[t]!=null).map(t=>` <span class="pill ${TAG_PILL[t]}">${esc(t==='Bakery stop'?'Bakery':t)}</span>`).join('')}${s.option&&O.length?` <span class="pill">Only on ${esc(optLabel(day,s.option))}</span>`:''}</b>
-          <small>${s.place?esc(placeLine(s))+' · ':''}${k!=null&&k!==''?esc(k)+' km':'— km'}${tm?' · '+esc(tm):leaveHint[s.id]?' · '+esc(leaveHint[s.id]):''}</small>${(W[s.id]||[]).map(w=>`<span class="rwarn">${esc(w)}</span>`).join('')}</div>
+          <small>${s.place?esc(placeLine(s))+' · ':''}${k!=null&&k!==''?esc(k)+' km':'— km'}${tm?' · '+esc(tm)+(!day.fixedFigures&&!firstIds.has(s.id)&&timeManual(s)?' (set by hand)':''):leaveHint[s.id]?' · '+esc(leaveHint[s.id]):''}</small>${(W[s.id]||[]).map(w=>`<span class="rwarn">${esc(w)}</span>`).join('')}</div>
         ${pact('stop',s.id,`<button type="button" class="ib" data-stopmenu="${esc(s.id)}" aria-label="More for ${esc(s.town)}"${L?' disabled':''}>⋯</button>`)}</div>`; }).join(''); })()||'<p class="muted">No stops yet. Use Suggest a route to plan it from a start and a finish, or Quick build to type the towns.</p>'}
     ${selBar('stop',st.map(s=>s.id),`<button type="button" class="btn primary small" data-act="addstop"${L?' disabled':''}>+ Add stop</button><button type="button" class="btn small" data-autoroute="${esc(day.id)}"${L?' disabled':''}>Suggest a route</button><button type="button" class="btn small" data-quickbuild="${esc(day.id)}"${L?' disabled':''}>Quick build</button>`,L)}
+    ${byHand.length&&!L?`<p class="autonote">${byHand.length===1?`${esc(byHand[0].town)} keeps times set by hand`:`${byHand.length} stops keep times set by hand`}; the others are worked out from the leave time. <button type="button" class="linkb" data-autoall="${esc(day.id)}">Work ${byHand.length===1?'it':'them all'} out</button></p>`:''}
     ${day.estimatedAt?`<p class="edited">Distances worked out ${ago(day.estimatedAt)} by OpenStreetMap routing${day.fixedFigures?'; the day’s own figures are kept':''}.</p>`:''}</div>`;
   return h;
 }
@@ -216,7 +236,7 @@ document.addEventListener('click',async e=>{
   if(act==='before'){ return stopDialog(null,{after:at>0?ids[at-1]:null,first:at===0}); }
   if(act==='after'){ return stopDialog(null,{after:id}); }
   if(act==='dup'){ const nid=FB.newId(tp('stops')), {id:_x,updatedAt,updatedBy,...copy}=s; ids.splice(at+1,0,nid);
-    try{ await FB.set(tp('stops',nid),{...copy,...stamp()}); await renumber(s.dayId,ids); closeDlg(); toast(`${s.town} duplicated`); scheduleAutoEstimate(s.dayId); }catch(x){ toast('Couldn’t duplicate it.'); } return; }
+    try{ await FB.set(tp('stops',nid),{...copy,...(timeManual(s)?{arrive:null,depart:null}:{}),timeMode:'auto',...stamp()}); await renumber(s.dayId,ids); closeDlg(); toast(`${s.town} duplicated`); scheduleAutoEstimate(s.dayId); }catch(x){ toast('Couldn’t duplicate it.'); } return; }
   if(act==='move'){ const others=daysSorted().filter(d=>d.id!==s.dayId);
     return dlg(`<h3>Move ${esc(s.town)}</h3><label class="fl">To<select name="moveday">${others.map(d=>`<option value="${esc(d.id)}">${esc(d.label)}: ${esc(d.title||'')}</option>`).join('')}</select></label>
       <label class="fl">Where in that day<select name="movewhere"><option value="end">At the end</option><option value="start">At the start</option></select></label>
@@ -309,7 +329,9 @@ function stopDialog(stop,ctx){
    <label class="fl">Town or place<input name="town" value="${esc(stop.town||'')}" maxlength="120" placeholder="A town or a place, e.g. Gundagai or Dog on the Tuckerbox" autocomplete="off"></label>
    <div id="townsug" class="townsug"></div><div id="townpin">${pinChip()}</div>
    ${G.length||O.length?`<div class="frow">${G.length?`<label class="fl">Who stops here<select name="sgroup"><option value="">Everyone</option>${G.map(g=>`<option value="${esc(g.id)}"${sg===g.id?' selected':''}>${esc(g.name)} only</option>`).join('')}</select></label>`:''}${O.length?`<label class="fl">Route option<select name="option"><option value="">Every option</option>${O.map(o=>`<option value="${o.id}"${so===o.id?' selected':''}>Only on ${esc(o.label)}</option>`).join('')}</select></label>`:''}</div>`:''}
-   <div class="frow">${field('Arrive','arrive',stop.arrive,{type:'time'})}${field('Depart','depart',stop.depart,{type:'time'})}</div>
+   ${prev&&!day.fixedFigures?`<div class="fl">Times<div class="seg2r"><label><input type="radio" name="tmode" value="auto"${isNew||!timeManual(stop)?' checked':''}><span>Worked out</span></label><label><input type="radio" name="tmode" value="manual"${!isNew&&timeManual(stop)?' checked':''}><span>Set my own</span></label></div></div>`:''}
+   <div class="frow" id="tmanual"${prev&&!day.fixedFigures&&(isNew||!timeManual(stop))?' hidden':''}>${field(prev?'Arrive':'Arrive (optional)','arrive',stop.arrive,{type:'time'})}${field(prev?'Depart':'Leave at','depart',stop.depart,{type:'time'})}</div>
+   ${!prev&&!day.fixedFigures?'<p class="hint" style="margin:-4px 0 8px">The first stop’s leave time sets the day: the other stops’ times are worked out from it.</p>':''}
    <div id="timehint"></div>
    <div class="fl">What happens here<div class="chips tagpick">${common.map(t=>`<label><input type="checkbox" name="tag" value="${esc(t)}"${tags.has(t)?' checked':''}>${esc(t)}</label>`).join('')}
      <span class="moretags"${showExtra?' hidden':''}><button type="button" class="linkb" data-moretags>+ ${extra.length} more</button></span>
@@ -354,18 +376,25 @@ async function sfPoiSearch(){ const q=val('town'); if(q.length<2||SF.pois==='bus
   SF.pois=r; if(val('town')===q)sfDraw(); else SF.pois=null; }
 async function sfLeg(){ const c=SF.ctx, p=SF.picked; if(!c||!p||!c.prev||!hasLL(c.prev))return;
   try{ const R=await routeVia([c.prev,p]); SF.leg={km:R.km,min:R.min}; }catch(e){ SF.leg=null; } sfUpdate(); }
+const sfAuto=()=>{ const r=$('#dlg input[name="tmode"]:checked'); return !!r&&r.value==='auto'; };
+/* v5.6: the times the stop form saves: worked out (shown, not typed) or the ones typed */
+function sfTimes(){ if(!sfAuto())return {arrive:val('arrive')||null,depart:val('depart')||null,timeMode:'manual'};
+  const ex=SF.ctx&&SF.ctx.id?S.stops.find(x=>x.id===SF.ctx.id):null, keep=ex&&!timeManual(ex);
+  return SF.sugA!=null?{arrive:toHM(SF.sugA),depart:SF.sugD!=null?toHM(SF.sugD):null,timeMode:'auto'}:{arrive:keep?ex.arrive||null:null,depart:keep?ex.depart||null:null,timeMode:'auto'}; }
 function sfUpdate(){ // suggested times, km, and warnings
   const c=SF.ctx; if(!c||!$('#timehint'))return;
-  const tags=$$('#dlg input[name="tag"]:checked').map(x=>x.value), pl=leaveOf(c.prev), dw=dwellOf(tags);
-  SF.sugA=SF.leg&&pl!=null?Math.round(pl+SF.leg.min):null; const a=toMin(val('arrive')), d=toMin(val('depart'));
-  SF.sugD=(a??SF.sugA)!=null&&!tags.includes('Ride through')&&!tags.includes('Overnight')&&!tags.includes('Finish')?(a??SF.sugA)+dw:null;
+  const tags=$$('#dlg input[name="tag"]:checked').map(x=>x.value), pl=leaveOf(c.prev), dw=dwellOf(tags), auto=sfAuto();
+  SF.sugA=SF.leg&&pl!=null?r5(pl+SF.leg.min):null; const a=auto?null:toMin(val('arrive')), d=auto?null:toMin(val('depart'));
+  SF.sugD=(a??SF.sugA)!=null&&!tags.some(k=>NO_LEAVE.includes(k))&&!(auto&&!c.next)?(a??SF.sugA)+dw:null;
   const hints=[];
-  if(SF.sugA!=null&&c.prev)hints.push(`${esc(c.prev.town)} leaves ${esc(t12(toHM(pl)))} + ${esc(fmtDur(SF.leg.min))} riding (${Math.round(SF.leg.km)} km): arrive about <b>${esc(t12(toHM(SF.sugA)))}</b>${SF.sugD!=null?`, leave about <b>${esc(t12(toHM(SF.sugD)))}</b> (${dw} min stop)`:''}.`);
+  if(auto){ $('#timehint').innerHTML=SF.sugA!=null?`<p class="hint">Arrive about <b>${esc(t12(toHM(SF.sugA)))}</b>${SF.sugD!=null?`, leave about <b>${esc(t12(toHM(SF.sugD)))}</b> (${dw} min stop)`:''}: ${esc(c.prev.town)} leaves ${esc(t12(toHM(pl)))}, then ${esc(fmtDur(SF.leg.min))} riding (${Math.round(SF.leg.km)} km). Changes to earlier stops update it.</p>`
+      :`<p class="hint">${pl==null?`Worked out once ${esc(c.prev.town)} has a time.`:'Worked out once this stop has a location.'} Or set your own.</p>`; }
+  else if(SF.sugA!=null&&c.prev)hints.push(`${esc(c.prev.town)} leaves ${esc(t12(toHM(pl)))} + ${esc(fmtDur(SF.leg.min))} riding (${Math.round(SF.leg.km)} km): arrive about <b>${esc(t12(toHM(SF.sugA)))}</b>${SF.sugD!=null?`, leave about <b>${esc(t12(toHM(SF.sugD)))}</b> (${dw} min stop)`:''}.`);
   else if(SF.sugD!=null&&a!=null&&d==null)hints.push(`Leave about <b>${esc(t12(toHM(SF.sugD)))}</b> (${dw} min stop).`);
   const warn=[]; if(a!=null&&pl!=null&&a<pl)warn.push(`Arrives before ${esc(c.prev.town)} leaves (${esc(t12(toHM(pl)))}).`);
   if(a!=null&&d!=null&&d<a)warn.push('Departs before it arrives.');
   const na=c.next?toMin(c.next.arrive):null, leave=d??(a!=null?a+dw:null); if(na!=null&&leave!=null&&leave>na)warn.push(`Leaves after ${esc(c.next.town)}’s planned arrival (${esc(t12(c.next.arrive))}). Check the next stop’s time.`);
-  $('#timehint').innerHTML=(hints.length?`<p class="hint">${hints.join(' ')}${(SF.sugA!=null&&a!==SF.sugA)||(SF.sugD!=null&&d!==SF.sugD)?' <button type="button" class="linkb" data-usesug>Use suggested times</button>':''}</p>`:'')+warn.map(w=>`<p class="warnbox">⚠ ${w}</p>`).join('');
+  if(!auto)$('#timehint').innerHTML=(hints.length?`<p class="hint">${hints.join(' ')}${(SF.sugA!=null&&a!==SF.sugA)||(SF.sugD!=null&&d!==SF.sugD)?' <button type="button" class="linkb" data-usesug>Use suggested times</button>':''}</p>`:'')+warn.map(w=>`<p class="warnbox">⚠ ${w}</p>`).join('');
   // km into the day and since fuel (worked out, not typed)
   const kmBox=$('#stopkm'); if(kmBox){ const pkm=c.prev?kmFor(c.prev,c.key):null, pk=pkm!=null&&pkm!==''?Number(pkm):null, here=SF.leg&&pk!=null?Math.round(pk+SF.leg.km):(c.isNew?null:Number(val('km'))||null);
     const all=c.path||stopsOf(c.dayId), upto=c.prev?all.slice(0,all.findIndex(s=>s.id===c.prev.id)+1):[]; const fuel=[...upto].reverse().find(s=>(s.tags||[]).includes('Fuel'))||all[0];
@@ -375,7 +404,10 @@ function sfUpdate(){ // suggested times, km, and warnings
 }
 document.addEventListener('input',e=>{ if(e.target.matches('#dlg [name="town"]')&&SF.ctx){ if(SF.pois!=='busy'&&SF.poiQ!==val('town'))SF.pois=null; if(SF.picked&&val('town')!==SF.picked.name){ SF.picked=null; sfPlace(null); $('#townpin').innerHTML=''; const lat=$('#dlg [name="lat"]'); if(lat){lat.value='';$('#dlg [name="lon"]').value='';} SF.leg=null; sfUpdate(); }
   clearTimeout(SF.timer); SF.timer=setTimeout(sfSearch,350); } });
-document.addEventListener('change',e=>{ if(SF.ctx&&e.target.closest&&e.target.closest('#dlg')&&(e.target.name==='tag'||e.target.name==='arrive'||e.target.name==='depart'))sfUpdate(); });
+document.addEventListener('change',e=>{ if(SF.ctx&&e.target.closest&&e.target.closest('#dlg')&&(e.target.name==='tag'||e.target.name==='arrive'||e.target.name==='depart'))sfUpdate();
+  if(SF.ctx&&e.target.name==='tmode'&&e.target.closest('#dlg')){ const man=e.target.value==='manual'; $('#tmanual').hidden=!man;
+    if(man){ const A=$('#dlg [name="arrive"]'), D=$('#dlg [name="depart"]'); if(!A.value&&SF.sugA!=null)A.value=toHM(SF.sugA); if(!D.value&&SF.sugD!=null)D.value=toHM(SF.sugD); }
+    sfUpdate(); } });
 document.addEventListener('click',e=>{
   const tp_=e.target.closest('[data-townpick]'); if(tp_){ sfSetPick(SF.opts[+tp_.dataset.townpick]); return; }
   const pp=e.target.closest('[data-poipick]'); if(pp&&Array.isArray(SF.pois)){ sfSetPick(SF.pois[+pp.dataset.poipick]); return; }
@@ -888,8 +920,8 @@ async function arBuild(){ const day=arDay(), all=stopsOf(day.id), now=stamp(), e
   const mk=(p,tags,x)=>({dayId:day.id,town:p.name,road:'',arrive:null,depart:null,km:null,fuelKm:'',tags,option:null,group:null,note:'',fact:'',stay:'',lat:p.lat,lon:p.lon,...x,...now});
   const items=[];
   if(!AR.from.stopId)items.push({km:-1,id:FB.newId(tp('stops')),data:mk(AR.from,['Start'],{depart:empty?dep:null})});
-  AR.towns.filter(t=>t.on&&!t.existing).forEach(t=>items.push({km:t.km,id:FB.newId(tp('stops')),data:mk(t,t.sug,empty?{arrive:toHM(t.arr),depart:toHM(t.dep)}:{})}));
-  if(!AR.to.stopId)items.push({km:AR.total+1,id:FB.newId(tp('stops')),data:mk(AR.to,[fin],{arrive:empty?toHM(AR.finishAt):null})});
+  AR.towns.filter(t=>t.on&&!t.existing).forEach(t=>items.push({km:t.km,id:FB.newId(tp('stops')),data:mk(t,t.sug,empty?{arrive:toHM(t.arr),depart:toHM(t.dep),timeMode:'auto'}:{})}));
+  if(!AR.to.stopId)items.push({km:AR.total+1,id:FB.newId(tp('stops')),data:mk(AR.to,[fin],{arrive:empty?toHM(AR.finishAt):null,...(empty?{timeMode:'auto'}:{})})});
   let pk=-1; all.forEach(s=>{ const k=s.id===AR.from.stopId?-1:s.id===AR.to.stopId?AR.total+1:hasLL(s)?arAlong({lat:+s.lat,lon:+s.lon}).km:pk+.001; pk=k; items.push({km:k,id:s.id}); });
   items.sort((a,b)=>a.km-b.km);
   const ops=items.map((it,i)=>it.data?{op:'set',path:tp('stops',it.id),data:{...it.data,order:i}}:{op:'set',path:tp('stops',it.id),data:{order:i},merge:true});
@@ -942,3 +974,23 @@ async function restoreRideDay(){ const id=FB.newId(tp('days'));
 document.addEventListener('click',e=>{
   const c=e.target.closest('[data-clearday]'); if(c){ clearDay(c.dataset.clearday); return; }
   if(e.target.closest('[data-restoreday]'))restoreRideDay(); });
+
+/* v5.6: Plan card "Stop times": how long coffee, fuel and lunch stops last when times are worked out (tour.breaks) */
+function breaksCard(){ if(!S.tour)return ''; const off=!S.editor||locked();
+  return `<details class="card featcard" data-k="breaks"><summary><b>Stop times</b><small>${BREAK_KEYS.map(k=>`${k} ${breakMin(k)} min`).join(' · ')}</small></summary>
+    <p class="muted" style="font-size:13.5px;margin:2px 0 8px">Times are worked out from the first stop’s leave time, the riding time and how long each stop lasts. Set how long these stops take; to change one stop, open it and choose Set my own.</p>
+    <div class="brklist">${BREAK_KEYS.map(k=>`<label class="fl">${k}<span class="brkin"><input type="number" min="0" max="240" step="5" inputmode="numeric" data-break="${k}" value="${breakMin(k)}"${off?' disabled':''}><small>min</small></span></label>`).join('')}</div>
+    <p class="hint" style="margin:6px 0 0">Other stops: breakfast ${DWELL.Breakfast} min, bakery ${DWELL['Bakery stop']}, look around ${DWELL['Look around']}, shake a leg ${DWELL['Shake a leg']}, untagged 15.</p></details>`; }
+document.addEventListener('change',async e=>{ const c=e.target.closest&&e.target.closest('[data-break]'); if(!c||!S.editor||locked())return;
+  const k=c.dataset.break, v=Math.round(Number(c.value)); if(!isFinite(v)||v<0||v>240||c.value===''){ c.value=breakMin(k); toast('Use 0 to 240 minutes.'); return; }
+  const breaks={...(S.tour.breaks||{}),[k]:v};
+  try{ await FB.set(tp(),{breaks,...stamp()},true); S.tour.breaks=breaks; }catch(x){ c.value=breakMin(k); toast('Couldn’t save that. Check your signal.'); return; }
+  toast(`${k} stops now ${v} min. Updating the times…`);
+  daysSorted().forEach((d,i)=>scheduleAutoEstimate(d.id,600+i*1500)); });
+/* "Work them all out": stops set by hand go back to worked-out times (each path's first stop keeps its leave time) */
+document.addEventListener('click',async e=>{ const b=e.target.closest('[data-autoall]'); if(!b)return; const day=S.days.find(d=>d.id===b.dataset.autoall); if(!day)return;
+  const G=dayGroups(day), first=new Set(); dayPaths(day).forEach(p=>{ const f=stopsOf(day.id,p.opt,p.grp)[0]; if(f)first.add(f.id); }); (G.length?G.map(g=>g.id):[undefined]).forEach(g=>{ const f=stopsOf(day.id,undefined,g)[0]; if(f)first.add(f.id); });
+  const list=stopsOf(day.id).filter(s=>!first.has(s.id)&&timeManual(s)); if(!list.length)return;
+  if(!confirm(`Work out the times for ${list.length===1?list[0].town:`${list.length} stops`}? ${list.length===1?'Its':'Their'} own times are replaced.`))return;
+  try{ await FB.batch(list.map(s=>({op:'set',path:tp('stops',s.id),data:{timeMode:'auto',...stamp()},merge:true}))); list.forEach(s=>{ s.timeMode='auto'; });
+    toast('Working out the times…'); scheduleAutoEstimate(day.id,200); }catch(x){ toast('Couldn’t change that. Check your signal.'); } });

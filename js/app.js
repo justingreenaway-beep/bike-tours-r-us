@@ -2,7 +2,7 @@
    Tours live in Firestore: tours/{tourId} with days, stops, bakeries, nights and announcements sub-collections.
    Editors (set once in Firestore at admins/editors) see the Plan tab; riders see published tours they're a member of. */
 'use strict';
-const APP_VERSION='5.5';
+const APP_VERSION='5.6';
 const $=(q,r=document)=>r.querySelector(q), $$=(q,r=document)=>[...r.querySelectorAll(q)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const COLOURS=['blue','orange','green','purple','red'];
@@ -363,7 +363,7 @@ function viewPlan(){
      <p class="muted" style="font-size:13.5px;margin:4px 0 0">${T.status==='draft'?'Draft: only this tour’s editors can see it.':T.status==='published'?'Published: everyone on the crew list can see it.':'Locked: visible to the crew, route frozen.'}</p>${edited(T)}
      <div class="planbar"><button type="button" class="btn small" data-act="newtour">New tour</button>${has2026||!S.admin?'':'<button type="button" class="btn small" data-act="import2026">Bring in the 2026 tour</button>'}<button type="button" class="btn small" data-act="announce">Send the crew an update</button>${canDeleteTour(T)?'<button type="button" class="btn small danger" data-act="deltour">Delete tour</button>':''}${S.tourId==='2026'&&RIDE()&&S.admin?'<button type="button" class="btn small" data-ride="import26crew">Bring in 2026 crew results</button>':''}</div>
      ${S.anns.length?`<details class="sent"><summary>Updates (${S.anns.length})</summary>${S.anns.map(a=>`<div class="prow"><div class="pmain"><small>${a.kind==='publish'?'Published':'Update'} by ${esc(a.by||'?')}, ${ago(a.at)}</small>${esc(a.text)}</div><div class="pact"><button type="button" class="ib" data-del="ann|${esc(a.id)}" aria-label="Delete update">✕</button></div></div>`).join('')}</details>`:''}</div>`;
-  h+=featuresCard();
+  h+=featuresCard()+(typeof breaksCard==='function'?breaksCard():'');
   const secs=[['route','Route'],['bakeries','Bakeries'],['nights','Nights'],['crew','Crew'],['brief','Brief']].filter(([k])=>!['bakeries','nights'].includes(k)||feat(k));
   if(!secs.some(s=>s[0]===S.planSec))S.planSec='route';
   h+=`<div class="psec" role="tablist" aria-label="Plan sections">${secs.map(([k,l])=>`<button type="button" role="tab" data-psec="${k}" aria-selected="${S.planSec===k}">${l}</button>`).join('')}</div>`;
@@ -1030,7 +1030,8 @@ async function doSave(btn){
     if(typeof stopAutoLocate==='function')await stopAutoLocate(); // no suggestion picked: use an exact town match if there is one
     const id=btn.dataset.id||FB.newId(tp('stops')); const existing=S.stops.find(s=>s.id===id);
     const num=v=>v===''?null:Number(v);
-    const data={town:val('town'),road:val('road'),arrive:val('arrive')||null,depart:val('depart')||null,km:num(val('km')),fuelKm:val('fuelKm'),
+    const T=typeof sfTimes==='function'?sfTimes():{arrive:val('arrive')||null,depart:val('depart')||null}; // v5.6: worked out or set by hand
+    const data={town:val('town'),road:val('road'),...T,km:num(val('km')),fuelKm:val('fuelKm'),
       tags:$$('#dlg input[name="tag"]:checked').map(x=>x.value),option:val('option')?Number(val('option')):null,note:val('note'),fact:val('fact'),stay:val('stay'),
       lat:num(val('lat')),lon:num(val('lon')),...stamp()};
     if($('#dlg [name="timeNote"]')) data.timeNote=val('timeNote');
