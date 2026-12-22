@@ -151,8 +151,11 @@ function profileView(){
     <div class="prsec"><div class="prsh"><h2>My tours</h2><small>Across every tour you’ve ridden</small></div>
       ${!H?'<p class="muted">Adding up your tours…</p>':`<div class="ptotals"><div><b>${tot.km.toLocaleString()}</b><small>km with the crew</small></div><div><b>${tot.b}</b><small>bakeries tried</small></div><div><b>${tot.c}</b><small>court points</small></div></div>
         ${H.some(x=>x.trophies.length)?`<div class="ptrophies">${H.flatMap(x=>x.trophies.map(tr=>`<div class="ptrophy"><b>${esc(tr)}</b><small>${esc(x.t.name||x.t.id)}</small></div>`)).join('')}</div>`:''}
-        ${H.map(x=>{ const t=x.t, d=t.startDate?new Date(t.startDate):null, past=t.startDate&&t.startDate<todayIso();
-          return `<div class="ptour" style="--c:var(--${past?'orange':'blue'})"><div class="pt"><b>${esc(t.name||t.id)}</b><small>${past?`${x.km.toLocaleString()} km · ${x.ticks} bakeries · ${x.court} court points`:(d?esc(longDate(d)):'Dates to be set')}${t.status==='draft'?' · draft':''}</small></div><button type="button" class="linkb" data-prof-tour="${esc(t.id)}">Open</button></div>`; }).join('')}`}</div>
+        ${H.length?(()=>{ const isPast=x=>!!(x.t.startDate&&x.t.startDate<todayIso()), up=H.filter(x=>!isPast(x)), past=H.filter(isPast);
+          const sel=H.find(x=>x.t.id===S.profTour)||H.find(x=>x.t.id===S.tourId)||up[0]||H[0], t=sel.t, d=t.startDate?new Date(t.startDate):null, p=isPast(sel);
+          const opt=x=>`<option value="${esc(x.t.id)}"${x===sel?' selected':''}>${esc(x.t.name||x.t.id)}${x.t.status==='draft'?' (draft)':''}${x.t.id===S.tourId?' · open now':''}</option>`;
+          return `<label class="fl ptsel">${H.length===1?'Your tour':`Your ${H.length} tours`}<select data-prof-pick>${up.length?`<optgroup label="Coming up">${up.map(opt).join('')}</optgroup>`:''}${past.length?`<optgroup label="Past">${past.map(opt).join('')}</optgroup>`:''}</select></label>
+          <div class="ptour" style="--c:var(--${p?'orange':'blue'})"><div class="pt"><b>${esc(t.name||t.id)}</b><small>${p?`${sel.km.toLocaleString()} km · ${sel.ticks} bakeries · ${sel.court} court points`:(d?esc(longDate(d)):'Dates to be set')}${t.status==='draft'?' · draft':''}</small></div>${t.id===S.tourId?'<span class="muted" style="font-size:13px">Open now</span>':`<button type="button" class="linkb" data-prof-tour="${esc(t.id)}">Open</button>`}</div>`; })():''}`}</div>
 
     <div class="prsec"><div class="prsh"><h2>Settings</h2></div>
       <div class="card pcard">${row(PIC.theme,'Appearance (this phone)',`<div class="seg3">${[['light','Light'],['dark','Dark'],['auto','Match phone']].map(([k,l])=>`<button type="button" data-theme-set="${k}" aria-pressed="${theme===k}">${l}</button>`).join('')}</div>`)}
@@ -218,7 +221,7 @@ document.addEventListener('click',async e=>{
   const pp=t.closest('[data-person]'); if(pp){ e.preventDefault(); personCard(pp.dataset.person); return; }
   const ch=t.closest('[data-charge]'); if(ch){ R.kcForm.to=ch.dataset.charge; closeDlg(); S.tab='court'; sessionStorage.setItem('tru-tab','court'); window.scrollTo(0,0); render(); return; }
   const th=t.closest('[data-theme-set]'); if(th){ try{localStorage.setItem('tru-theme',th.dataset.themeSet)}catch(x){} applyTheme(); render(); return; }
-  const pt=t.closest('[data-prof-tour]'); if(pt){ openTour(pt.dataset.profTour); S.tab='today'; render(); return; }
+  const pt=t.closest('[data-prof-tour]'); if(pt){ S.profTour=null; openTour(pt.dataset.profTour); S.tab='today'; render(); return; }
   const a=t.closest('[data-prof]'); if(a){ const k=a.dataset.prof;
     if(k==='back'){ S.tab=P.back&&P.back!=='profile'?P.back:'today'; render(); return; }
     if(k.startsWith('edit-')){ dlg('<p class="muted">Loading your details…</p>'); await newestProfile(); return profileDialog(k.slice(5)); }
@@ -256,3 +259,6 @@ function nightsPrefs(kind){ // kind: 'rooms' (Accommodation tab), 'diet' (Dinner
     ${rooms.length?`<p class="muted" style="margin:0 0 4px;font-size:13px">Rooms</p><ul class="plist">${rooms.map(x=>`<li><b>${esc(x.name)}</b>: ${esc(x.pr.room)}</li>`).join('')}</ul>`:''}
     ${diet.length?`<p class="muted" style="margin:8px 0 4px;font-size:13px">For dinner bookings: ${Object.entries(counts).map(([k,n])=>`${n} ${esc(k)}`).join(', ')}</p><ul class="plist">${diet.map(x=>`<li><b>${esc(x.name)}</b>: ${esc(x.pr.dietary)}</li>`).join('')}</ul>`:''}</div>`;
 }
+
+/* v5.10.1: choosing a tour in Profile > My tours shows its line underneath */
+document.addEventListener('change',e=>{ const p=e.target.closest&&e.target.closest('[data-prof-pick]'); if(!p)return; S.profTour=p.value; p.blur(); render(); });
