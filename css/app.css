@@ -1384,3 +1384,8 @@ details.sfmore summary,details.bakmap summary{text-decoration:underline;text-dec
 
 /* v5.10.1: Profile > My tours drop-down */
 .ptsel{margin:12px 0 4px}
+
+/* v5.11: invites and requests to join */
+.invbtns{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 4px}
+.reqbtns{display:flex;gap:6px}
+.joinnote{background:var(--color-surface-raised,var(--soft));border:1px solid var(--color-border);border-radius:var(--radius-md);padding:10px 12px;font-size:14px;margin:0 0 12px;text-align:center}
