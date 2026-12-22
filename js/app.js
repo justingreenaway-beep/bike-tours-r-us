@@ -2,7 +2,7 @@
    Tours live in Firestore: tours/{tourId} with days, stops, bakeries, nights and announcements sub-collections.
    Editors (set once in Firestore at admins/editors) see the Plan tab; riders see published tours they're a member of. */
 'use strict';
-const APP_VERSION='5.11';
+const APP_VERSION='5.12';
 const $=(q,r=document)=>r.querySelector(q), $$=(q,r=document)=>[...r.querySelectorAll(q)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const COLOURS=['blue','orange','green','purple','red'];
@@ -135,6 +135,7 @@ async function enter(u){
   }catch(e){ S.editors=[]; S.editorCheck=(e&&e.code)||'error'; }
   S.admin=S.editors.includes(u.email); S.editor=S.admin; S.verified=S.admin?true:null; S.verifySent=false;
   await loadTours();
+  if(payOn())myPassRec().then(()=>render()); // v5.12: is the free first tour still there?
   $('#auth').hidden=true; $('#boot').hidden=true; $('#app').hidden=false;
   $('#mebtn').textContent=(u.email||'?')[0].toUpperCase();
   const saved=localStorage.getItem('tru-tour');
@@ -366,6 +367,7 @@ function viewPlan(){
    <h2>Tour Planner</h2><div class="card"><div class="prow" style="border:0;padding-top:0"><div class="pmain"><b>${esc(T.name||T.id)}</b><small>${T.startDate?`${T.kind==='day'?'Day ride: ':'Day 1: '}${esc(longDate(dateFor({offset:0})))}`:'No start date yet'}${T.subtitle?` \u2022 ${esc(T.subtitle)}`:''}</small>${ownerLine(T)}</div><div class="pact"><button type="button" class="btn small" data-act="edittour"${L?' disabled':''}>Edit</button></div></div>
      <div class="statusrow" role="group" aria-label="Who can see it">${[['draft','Draft'],['published','Published'],['locked','Locked']].map(([k,l])=>`<button type="button" class="btn small" data-status="${k}" aria-pressed="${T.status===k}">${l}</button>`).join('')}</div>
      <p class="muted" style="font-size:13.5px;margin:4px 0 0">${T.status==='draft'?'Draft: only this tour’s editors can see it.':T.status==='published'?'Published: everyone on the crew list can see it.':'Locked: visible to the crew, route frozen.'}</p>${edited(T)}
+     ${passLine(T)}
      <div class="planbar"><button type="button" class="btn small" data-act="newtour">New tour</button>${has2026||!S.admin?'':'<button type="button" class="btn small" data-act="import2026">Bring in the 2026 tour</button>'}<button type="button" class="btn small" data-act="announce">Send the crew an update</button>${canDeleteTour(T)?'<button type="button" class="btn small danger" data-act="deltour">Delete tour</button>':''}${S.tourId==='2026'&&RIDE()&&S.admin?'<button type="button" class="btn small" data-ride="import26crew">Bring in 2026 crew results</button>':''}</div>
      ${S.anns.length?`<details class="sent"><summary>Updates (${S.anns.length})</summary>${S.anns.map(a=>`<div class="prow"><div class="pmain"><small>${a.kind==='publish'?'Published':'Update'} by ${esc(a.by||'?')}, ${ago(a.at)}</small>${esc(a.text)}</div><div class="pact"><button type="button" class="ib" data-del="ann|${esc(a.id)}" aria-label="Delete update">✕</button></div></div>`).join('')}</details>`:''}</div>`;
   h+=featuresCard()+(typeof breaksCard==='function'?breaksCard():'');
@@ -994,6 +996,7 @@ document.addEventListener('click',async e=>{
   const es=e.target.closest('[data-editstop]'); if(es)return stopDialog(S.stops.find(s=>s.id===es.dataset.editstop));
   const ec=e.target.closest('[data-editcrew]'); if(ec){const [n,em]=ec.dataset.editcrew.split('|');return crewDialog((S.tour.crew||[]).find(c=>c.name===n&&(c.email||'')===em));}
   const st=e.target.closest('[data-status]'); if(st&&S.tour.status!==st.dataset.status){ const s=st.dataset.status;
+    if(s!=='draft'&&S.tour.status==='draft'&&needsPass(S.tour)) return passDialog(S.tour,()=>{ if(s==='published')announceDialog(true); else FB.update(`tours/${S.tourId}`,{status:s,...stamp()}).catch(()=>toast('Couldn\u2019t change that.')); }); // v5.12
     if(s==='published'&&S.tour.status==='draft') return announceDialog(true);
     if(s==='published'&&!(S.tour.crew||[]).some(c=>c.email)) toast('Published. Add riders\u2019 emails to the crew list so they can see it.');
     try{await FB.update(`tours/${S.tourId}`,{status:s,...stamp()});}catch(x){toast('Couldn\u2019t change that.')} return }
@@ -1064,7 +1067,9 @@ async function doSave(btn){
   }
   if(k==='tour'){ const y=Number(val('year'))||S.tour.year||null, nm=val('name')||S.tour.name;
     if(S.tours.some(t=>t.id!==S.tourId&&Number(t.year)===Number(y)&&String(t.name||'').trim().toLowerCase()===String(nm).toLowerCase())){dlgError(`There\u2019s already a tour called ${nm} in ${y}.`);return}
-    return save(()=>FB.update(`tours/${S.tourId}`,{name:nm,year:y,subtitle:val('subtitle'),startDate:val('startDate'),fuelRangeKm:Number(val('fuelRangeKm'))||null,meet:val('meet'),kind:($('#dlg input[name="tkind"]:checked')||{}).value||S.tour.kind||'multi',...stamp()}),'Tour saved'); }
+    const data={name:nm,year:y,subtitle:val('subtitle'),startDate:val('startDate'),fuelRangeKm:Number(val('fuelRangeKm'))||null,meet:val('meet'),kind:($('#dlg input[name="tkind"]:checked')||{}).value||S.tour.kind||'multi',...stamp()};
+    if(data.kind!=='day'&&S.tour.kind==='day'&&S.tour.status!=='draft'&&needsPass({...S.tour,kind:data.kind})) return passDialog(S.tour,()=>save(()=>FB.update(`tours/${S.tourId}`,data),'Tour saved')); // v5.12: a published day ride becoming multi-day
+    return save(()=>FB.update(`tours/${S.tourId}`,data),'Tour saved'); }
   if(k==='day'){
     if(typeof dayFormSync==='function')dayFormSync();
     const id=btn.dataset.id||FB.newId(tp('days'));
@@ -1287,6 +1292,65 @@ document.addEventListener('click',async e=>{ const b=e.target.closest('[data-req
       await FB.del(tp('requests',id)); toast(`${r.name||r.email} is on the crew`); }
     else{ await FB.del(tp('requests',id)); toast('Request declined'); } }
   catch(x){ b.disabled=false; toast('Couldn’t do that. Check your signal.'); } });
+
+/* ---------- v5.12: Tour pass ----------
+   Riders never pay and day rides are free. Planning a multi-day tour is free too; publishing it (draft -> published or locked)
+   needs a Tour pass, tour.pass {via:'free'|'iap'|'admin'|'test', by, at, txn?, product?}. Each person's first multi-day tour is
+   free: passes/{uid} {freeTourId, at} is written once when they use it. Tours published before passes existed keep working.
+   The paywall only runs where people can pay: in the native iPhone app (Capacitor + RevenueCat's Purchases plugin), or in test
+   mode (Profile > Settings, admins; localStorage 'tru-paytest'). On the website it is off, so nothing changes there yet.
+   Before launch, the RevenueCat webhook (a Cloud Function) should write the 'iap' pass, and the launch rules in
+   firestore-paywall.rules stop anyone writing a pass or publishing without one. */
+const PASS_PRODUCT='tour_pass', PASS_PRICE='A$14.99';
+const isNative=()=>!!(window.Capacitor&&typeof Capacitor.isNativePlatform==='function'&&Capacitor.isNativePlatform());
+const payTest=()=>{ try{ return localStorage.getItem('tru-paytest')==='1'; }catch(e){ return false; } };
+const payOn=()=>isNative()||payTest();
+const hasPass=T=>!!(T&&T.pass&&T.pass.via);
+/* this tour can't be published (or switched to multi-day once published) until it has a pass */
+const needsPass=T=>!!T&&payOn()&&T.kind!=='day'&&!hasPass(T)&&!(S.admin&&!payTest());
+async function myPassRec(){ if(!S.user)return null; try{ const d=await FB.get(`passes/${S.user.uid}`); S.myPass=d.exists?d.data:false; }catch(e){ S.myPass=S.myPass??null; } return S.myPass; }
+const IAP={ plugin:()=>window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.Purchases,
+  async product(){ const P=IAP.plugin(); if(!P)return null; const r=await P.getProducts({productIdentifiers:[PASS_PRODUCT],type:'NON_SUBSCRIPTION'}); return (r&&r.products||[])[0]||null; },
+  async buy(prod){ const P=IAP.plugin(); return P.purchaseStoreProduct({product:prod}); } };
+const PW={T:null,then:null,prod:null};
+async function passDialog(T,then){ PW.T=T; PW.then=then||null; PW.prod=null;
+  dlg('<p class="muted">Checking your Tour passes…</p>');
+  const rec=await myPassRec(), free=rec===false, native=isNative()&&!!IAP.plugin();
+  if(native&&!free){ try{ PW.prod=await IAP.product(); }catch(e){ PW.prod=null; } }
+  const price=PW.prod&&PW.prod.priceString||PASS_PRICE;
+  const buy=free?`<button type="button" class="btn primary" data-pass="free">Use my free tour</button>`
+    :native?(PW.prod?`<button type="button" class="btn primary" data-pass="buy">Unlock for ${esc(price)}</button>`:'<p class="warnbox">The App Store isn’t answering. Check your signal and try again.</p>')
+    :payTest()?`<button type="button" class="btn primary" data-pass="test">Unlock for ${esc(price)} (test, no charge)</button>`
+    :'<p class="muted">Tour passes are bought in the Ride Together iPhone app.</p>';
+  dlg(`<div class="passdlg"><h3>Unlock ${esc(T.name||'this tour')}</h3>
+    <p>Planning is free. To publish a multi-day tour to your crew, it needs a <b>Tour pass</b>${free?'':`: ${esc(price)}, once`}.</p>
+    <ul class="passlist"><li>Your whole crew gets the roadbook, Today and every ride-day feature</li><li>Riders never pay</li><li>One pass covers this tour for good, edits included</li></ul>
+    ${free?'<p class="okbox">✓ Your first multi-day tour is free.</p>':''}
+    <div class="dbtns">${buy}${S.admin?'<button type="button" class="btn" data-pass="admin">Give it a pass (admin)</button>':''}<button type="button" class="btn" data-close>Not now</button></div>
+    <p class="hint" style="margin:8px 0 0">Day rides are always free.</p></div>`); }
+async function passGrant(via,extra){ const T=PW.T; if(!T)return; const pass={via,by:S.user.uid,at:FB.now(),...(extra||{})};
+  if(via==='free'){ await FB.batch([{op:'set',path:`passes/${S.user.uid}`,data:{freeTourId:T.id,at:FB.now()}},{op:'set',path:`tours/${T.id}`,data:{pass,...stamp()},merge:true}]); S.myPass={freeTourId:T.id}; }
+  else await FB.set(`tours/${T.id}`,{pass,...stamp()},true);
+  if(S.tour&&S.tour.id===T.id)S.tour.pass={...pass,at:Date.now()};
+  closeDlg(); toast(via==='free'?'Unlocked with your free tour':'Tour unlocked'); const then=PW.then; PW.then=null; if(then)setTimeout(then,250); else render(); }
+document.addEventListener('click',async e=>{ const b=e.target.closest('[data-pass]'); if(!b)return; const a=b.dataset.pass; b.disabled=true;
+  try{
+    if(a==='free'){ const rec=await myPassRec(); if(rec){ dlgError('Your free tour has already been used. This one needs a pass.'); b.disabled=false; return; } await passGrant('free'); }
+    else if(a==='admin'){ if(!S.admin)return; await passGrant('admin'); }
+    else if(a==='test'){ if(!payTest())return; await passGrant('test'); }
+    else if(a==='buy'){ const r=await IAP.buy(PW.prod), tx=r&&r.transaction||{};
+      await passGrant('iap',{product:PASS_PRODUCT,txn:tx.transactionIdentifier||tx.transactionId||null}); }
+  }catch(x){ b.disabled=false; if(x&&(x.userCancelled||x.code==='1'||/cancel/i.test(x.message||'')))return;
+    dlgError(x&&x.code==='permission-denied'?'Firebase didn’t allow that. Check your email is verified, then try again.':'Couldn’t unlock it. Check your signal and try again.'); } });
+/* Plan tour card: where this tour stands */
+function passLine(T){ if(!payOn()||!T)return '';
+  if(T.kind==='day')return '<p class="passline">Day rides are free.</p>';
+  if(hasPass(T))return `<p class="passline ok">✓ Tour pass: ${({free:'your free first tour',iap:'bought',admin:'given by an admin',test:'test pass'})[T.pass.via]||'unlocked'}</p>`;
+  if(T.status!=='draft')return '<p class="passline">Published before Tour passes, so it stays free.</p>';
+  return `<p class="passline">Free to plan. Publishing it needs a Tour pass${S.myPass===false?': your first one is free':''}. <button type="button" class="linkb" data-pass-open>Unlock</button></p>`; }
+document.addEventListener('click',e=>{ if(e.target.closest('[data-pass-open]'))passDialog(S.tour,null); });
+/* test mode switch (admins) */
+document.addEventListener('click',e=>{ const t=e.target.closest('[data-paytest]'); if(!t||!S.admin)return; try{ localStorage.setItem('tru-paytest',payTest()?'':'1'); }catch(x){} toast(payTest()?'Tour pass test mode on: the paywall shows, nothing is charged':'Tour pass test mode off'); render(); });
 
 /* ---------- start (after ride.js has loaded) ---------- */
 function start(){
