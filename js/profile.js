@@ -159,6 +159,7 @@ function profileView(){
         ${row(PIC.mail,'Signed in as',`<b>${esc(S.user.email)}</b>`)}
         ${row(PIC.key,'Password','<b>Email me a reset link</b>','<button type="button" class="linkb" data-prof="reset">Send</button>')}
         ${row(PIC.update,`App version ${esc(APP_VERSION)}`,'<b id="updmsg">Check for an update</b>','<button type="button" class="linkb" data-prof="update">Check</button>')}
+        ${row(PIC.nav,'Get started','<b>A quick look around the app</b>','<button type="button" class="linkb" data-gs="open">Show me</button>')}
         ${row(PIC.help,'Help and support','<b><a href="support.html" target="_blank" rel="noopener">Questions, problems, reporting</a></b>')}
         ${row(PIC.lock,'Privacy','<b><a href="privacy.html" target="_blank" rel="noopener">Privacy policy</a></b>')}
         ${(pr.blocked||[]).length?row(PIC.block,'People you’ve blocked',pr.blocked.map(b=>`<b>${esc(b.name||'Someone')}</b> <button type="button" class="linkb" data-block="${esc(b.uid)}|||${esc(b.name||'')}|||0">Unblock</button>`).join('<br>')):''}</div>

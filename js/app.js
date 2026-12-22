@@ -2,7 +2,7 @@
    Tours live in Firestore: tours/{tourId} with days, stops, bakeries, nights and announcements sub-collections.
    Editors (set once in Firestore at admins/editors) see the Plan tab; riders see published tours they're a member of. */
 'use strict';
-const APP_VERSION='5.8.1';
+const APP_VERSION='5.9';
 const $=(q,r=document)=>r.querySelector(q), $$=(q,r=document)=>[...r.querySelectorAll(q)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const COLOURS=['blue','orange','green','purple','red'];
@@ -138,6 +138,7 @@ async function enter(u){
   const saved=localStorage.getItem('tru-tour');
   const pick=S.tours.find(t=>t.id===saved)||pickDefaultTour();
   if(pick) openTour(pick.id); else { S.tourId=null; S.tour=null; render(); }
+  setTimeout(gsMaybe,900); // v5.9: first time on this phone
 }
 async function loadTours(){
   let list=[];
@@ -227,7 +228,7 @@ document.addEventListener('click',e=>{ const t=e.target.closest('.tabbar [data-t
 
 function noTour(){
   if(S.admin) return `<div class="empty"><h2 style="margin-bottom:8px">No tours yet</h2><p>Head to the Plan tab to create a tour or bring in 2026.</p></div>`;
-  return `<div class="empty"><h2 style="margin-bottom:8px">You\u2019re not on a tour yet</h2><p>When an organiser adds <b>${esc(S.user.email)}</b> to a tour’s crew list, it shows up here. Or plan your own and invite your mates.</p><div class="planbar" style="justify-content:center"><button type="button" class="btn primary" data-act="newtour">Plan a tour</button></div></div>
+  return `<div class="empty"><h2 style="margin-bottom:8px">You\u2019re not on a tour yet</h2><p>When an organiser adds <b>${esc(S.user.email)}</b> to a tour’s crew list, it shows up here. Or plan your own and invite your mates.</p><div class="planbar" style="justify-content:center"><button type="button" class="btn primary" data-act="newtour">Plan a tour</button><button type="button" class="btn" data-gs="open">How the app works</button></div></div>
     <div class="card" style="font-size:14px">
       <p class="muted" style="margin:0">Signed in as ${esc(S.user.email)}<br>Firebase project: ${esc((CFG.firebase&&CFG.firebase.projectId)||'?')}<br>App version ${APP_VERSION}</p>
       <div class="planbar"><button type="button" class="btn small" data-act="recheck">Check again</button><button type="button" class="btn small" data-act="signout">Sign out</button></div></div>`;
@@ -1179,6 +1180,42 @@ async function import2026(){
     toast('2026 is in. Add riders\u2019 emails in the crew list so they can see it.');
   }catch(e){ toast(e&&e.code==='permission-denied'?'Your account isn\u2019t set up as an editor yet.':'Couldn\u2019t bring 2026 in. Try again with good signal.'); }
 }
+
+/* ---------- v5.9: Get started guide ----------
+   A short walk through the app in a bottom sheet, one card per part: what it's for and how to get there. Cards follow
+   what this person can see: the tabs switched on in Features, Plan only for editors (or anyone with no tour yet), and
+   "Add to Home Screen" only in a browser tab. Opens once per phone after signing in ('tru-started'); Profile > Settings
+   and the "not on a tour yet" screen open it again. */
+const GS={i:0,steps:[]};
+const gsIc=d=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const inApp=()=>window.navigator.standalone===true||(window.matchMedia&&matchMedia('(display-mode: standalone)').matches);
+function gsSteps(){ const T=S.tour, f=k=>!!T&&feat(k), canPlan=S.editor||S.admin||!T, out=[];
+  out.push({ic:typeof PIC!=='undefined'?PIC.bike:icon.today,h:'Welcome to Ride Together',p:`Everything for the ride in one place: the route, the stops, where you’re sleeping and eating, and the crew.${T?` You’re on <b>${esc(T.name||'a tour')}</b>.`:''} Here’s a quick look around.`});
+  if(!inApp())out.push({ic:gsIc('<path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/>'),h:'Add it to your Home Screen',p:'In Safari, tap the <b>Share</b> button, then <b>Add to Home Screen</b>. Ride Together then opens full screen like any other app, and keeps working when signal is weak.'});
+  out.push({tab:'today',h:'Today',p:`Start here. Before the tour: the countdown, the route and who’s coming. In the week before: where to meet${f('weather')?', the weather':''}${f('checklist')?' and a checklist':''}. On the day: what’s next and where the group is${f('live')?`, and <b>Where’s everyone</b> to share your location`:''}.`});
+  out.push({tab:'roadbook',h:'Roadbook',p:`Every day and every stop, with times, distances, fuel and a map. Tap <b>Navigate</b> on a stop to open Google Maps, Apple Maps or Waze${f('live')?`. Tap <b>We’re here</b> when the group arrives so everyone knows`:''}.${T&&(T.brief||[]).length?' The tour brief is at the bottom.':''}`});
+  if(f('bakeries'))out.push({tab:'bakeries',h:'Bakeries',p:'Tick a bakery when you eat there, then score it out of 10. Your passport, the leaderboard and Best bakery update as the crew scores.'});
+  if(f('court'))out.push({tab:'court',h:'Koala Court',p:'Lay charges against your mates for crimes on the road. The judges rule each night, and the points add up over the tour.'});
+  if(T)out.push({tab:'crew',h:'Crew',p:`Updates from the organisers and the crew${f('photos')?', the photo wall':''}${f('trivia')?', trivia from the stops':''}${f('wrapped')?', and your Wrapped card when it’s over':''}. Tap anyone’s name to see their profile.`});
+  if(canPlan)out.push({tab:'plan',h:T?'Plan':'Plan a tour',p:T?'The Tour Planner, for organisers. Build the route (or let the app suggest one), add beds, dinners, the crew and the brief, then publish so riders can see it.':'Not on a tour yet? Open <b>Plan</b> and tap <b>Plan a tour</b>. You’ll be its organiser, and you can add your mates to the crew list.'});
+  out.push({ic:gsIc('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>'),h:'Your profile',p:'Tap the <b>round button at the top right</b>. Add a photo, your bike, an emergency contact and the maps app you use. Your crew sees it on every tour you ride.',last:true});
+  return out; }
+function gsOpen(){ GS.steps=gsSteps(); GS.i=0; try{ localStorage.setItem('tru-started','1'); }catch(e){} gsDraw(); }
+function gsDraw(){ const s=GS.steps[GS.i], n=GS.steps.length, ic=s.tab?(icon[s.tab]||''):s.ic;
+  dlg(`<div class="gs"><div class="gstop"><span class="gsn">${GS.i+1} of ${n}</span>${s.last?'':'<button type="button" class="linkb" data-close>Skip</button>'}</div>
+    <div class="gsic">${ic}</div><h3>${esc(s.h)}</h3><p>${s.p}</p>
+    ${s.tab?`<p class="gstab">Tap <b>${esc(s.h==='Plan a tour'?'Plan':s.h==='Koala Court'?'Court':s.h)}</b> in the bar at the bottom.</p>`:''}
+    <div class="gsdots" aria-hidden="true">${GS.steps.map((_,k)=>`<i${k===GS.i?' class="on"':''}></i>`).join('')}</div>
+    <div class="dbtns">${s.last?'<button type="button" class="btn primary" data-gs="profile">Set up my profile</button><button type="button" class="btn" data-close>Done</button>'
+      :`<button type="button" class="btn primary" data-gs="next">${GS.i?'Next':'Show me around'}</button>${GS.i?'<button type="button" class="btn" data-gs="back">Back</button>':''}`}</div></div>`); }
+document.addEventListener('click',e=>{ const b=e.target.closest('[data-gs]'); if(!b)return; const a=b.dataset.gs;
+  if(a==='open'){ gsOpen(); return; }
+  if(a==='next'&&GS.i<GS.steps.length-1){ GS.i++; gsDraw(); return; }
+  if(a==='back'&&GS.i>0){ GS.i--; gsDraw(); return; }
+  if(a==='profile'){ closeDlg(); S.tab='profile'; window.scrollTo(0,0); render(); } });
+/* the first time this phone signs in, once the first screen is up (and nothing else is asking for attention) */
+function gsMaybe(){ let seen=true; try{ seen=!!localStorage.getItem('tru-started'); }catch(e){}
+  if(seen||!S.user)return; if($('#dlg').open){ setTimeout(gsMaybe,1500); return; } gsOpen(); }
 
 /* ---------- start (after ride.js has loaded) ---------- */
 function start(){
