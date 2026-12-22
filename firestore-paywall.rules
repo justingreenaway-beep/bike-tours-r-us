@@ -1,0 +1,54 @@
+// =====================================================================================
+// Ride Together: Tour pass rules, for LAUNCH ONLY (app v5.12). Not published yet.
+//
+// Publish these only when the iPhone app (with in-app purchase) is live. Until then the website has no way to pay, and these
+// rules would stop people publishing multi-day tours.
+//
+// What they do:
+//   - passes/{uid}: each person's free first multi-day tour. They write it once, for themselves, and can never change or
+//     delete it, so the free tour can't be used twice.
+//   - tour.pass: an editor can only add a pass with via 'free', and only in the same write that uses their free tour.
+//     Bought passes ('iap') are written by the server (a Cloud Function on RevenueCat's purchase webhook, using the Admin
+//     SDK, which these rules don't apply to). 'admin' passes come from admins, who can do anything already.
+//   - A multi-day tour can't go from draft to published or locked without a pass, and a published day ride can't become
+//     multi-day without one. Tours published before this keep working (nothing checks tours that are already published).
+//
+// How to apply, in the Firebase console (Firestore Database > Rules):
+//   1. Paste the "passes" block below next to "match /tours/{t} {" (inside "match /databases/{database}/documents {").
+//   2. Paste the two functions next to the other functions (signedInWithEmail, isAdmin…).
+//   3. In "match /tours/{t}", add "&& passWriteOk(t)" to the end of the editors' "allow update" condition, and
+//      "&& !('pass' in request.resource.data)" to the end of the non-admin "allow create" condition.
+//   4. Publish, then copy the result into firestore.rules so the repo matches the console.
+// =====================================================================================
+
+    // ----- Tour pass: copy from here -----
+    // each person's free first multi-day tour (written once, never changed)
+    match /passes/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['freeTourId', 'at'])
+        && request.resource.data.freeTourId is string;
+    }
+    // ----- Tour pass: copy to here -----
+
+    // ----- Tour pass functions: copy from here -----
+    function hasPassAfter() {
+      return request.resource.data.get('pass', null) != null;
+    }
+    // an editor's change to a tour: the pass can only be added with their free tour, and publishing a multi-day tour needs one
+    function passWriteOk(t) {
+      let before = resource.data.get('pass', null);
+      let after = request.resource.data.get('pass', null);
+      let passOk = after == before
+        || (before == null && after.via == 'free' && after.by == request.auth.uid
+            && !exists(/databases/$(database)/documents/passes/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/passes/$(request.auth.uid)).data.freeTourId == t);
+      let publishing = resource.data.get('status', 'draft') == 'draft'
+        && request.resource.data.get('status', 'draft') in ['published', 'locked']
+        && request.resource.data.get('kind', 'multi') != 'day';
+      let goingMulti = resource.data.get('kind', 'multi') == 'day'
+        && request.resource.data.get('kind', 'multi') != 'day'
+        && resource.data.get('status', 'draft') != 'draft';
+      return passOk && (!(publishing || goingMulti) || hasPassAfter());
+    }
+    // ----- Tour pass functions: copy to here -----
