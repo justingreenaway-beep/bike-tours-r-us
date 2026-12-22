@@ -2,7 +2,7 @@
    Tours live in Firestore: tours/{tourId} with days, stops, bakeries, nights and announcements sub-collections.
    Editors (set once in Firestore at admins/editors) see the Plan tab; riders see published tours they're a member of. */
 'use strict';
-const APP_VERSION='5.12';
+const APP_VERSION='5.14';
 const $=(q,r=document)=>r.querySelector(q), $$=(q,r=document)=>[...r.querySelectorAll(q)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const COLOURS=['blue','orange','green','purple','red'];
@@ -36,7 +36,12 @@ const stamp=()=>({updatedBy:myName(),updatedAt:FB.now()});
 const daysSorted=()=>{ const d=S.days.slice().sort((a,b)=>a.order-b.order); return S.tour&&S.tour.kind==='day'?d.slice(0,1):d; }; // a day ride shows only its first day (others are kept, hidden)
 /* tour features (v4.15): tours/{t}.features {key:false} turns one off; missing = on */
 const FEATURES=[['bakeries','Bakeries','Bakery lists, passport, leaderboard and awards'],['court','Koala Court','The Court tab, charges and rulings'],['nights','Nights','Beds, rooms and dinners'],['trivia','Trivia','A quiz from the stops’ “Did you know?” facts'],['photos','Photo wall','Riders’ photos on stops and the wall'],['live','Live tracking','“We’re here” on the roadbook, and riders sharing their location on Today'],['weather','Weather','Forecasts on stops and Home'],['checklist','Pre-ride checklist','Ticks on Home in the week before'],['wrapped','Wrapped','Picture cards when the tour’s over']];
-function feat(k){ const f=S.tour&&S.tour.features; return !f||f[k]!==false; }
+/* v5.14: Koala Court and trivia are left out of the iPhone app (the website keeps them; nothing is deleted) */
+const APP_OFF=['court','trivia'];
+const inIosApp=()=>!!(window.Capacitor&&typeof Capacitor.isNativePlatform==='function'&&Capacitor.isNativePlatform());
+const appOff=k=>APP_OFF.includes(k)&&inIosApp();
+const rolePresets=()=>ROLE_PRESETS.filter(x=>!(inIosApp()&&/koala/i.test(x)));
+function feat(k){ if(appOff(k))return false; const f=S.tour&&S.tour.features; return !f||f[k]!==false; }
 const DAY_RIDE_OFF={nights:false,court:false,wrapped:false};
 // stops of a day; opt = a route option (null = all), grp = a group id (undefined = every stop, null = only the stops everyone shares)
 const stopsOf=(dayId,opt,grp)=>S.stops.filter(s=>s.dayId===dayId&&(opt==null||!s.option||s.option===opt)&&(grp===undefined||!s.group||s.group===grp)).sort((a,b)=>a.order-b.order);
@@ -368,7 +373,7 @@ function viewPlan(){
      <div class="statusrow" role="group" aria-label="Who can see it">${[['draft','Draft'],['published','Published'],['locked','Locked']].map(([k,l])=>`<button type="button" class="btn small" data-status="${k}" aria-pressed="${T.status===k}">${l}</button>`).join('')}</div>
      <p class="muted" style="font-size:13.5px;margin:4px 0 0">${T.status==='draft'?'Draft: only this tour’s editors can see it.':T.status==='published'?'Published: everyone on the crew list can see it.':'Locked: visible to the crew, route frozen.'}</p>${edited(T)}
      ${passLine(T)}
-     <div class="planbar"><button type="button" class="btn small" data-act="newtour">New tour</button>${has2026||!S.admin?'':'<button type="button" class="btn small" data-act="import2026">Bring in the 2026 tour</button>'}<button type="button" class="btn small" data-act="announce">Send the crew an update</button>${canDeleteTour(T)?'<button type="button" class="btn small danger" data-act="deltour">Delete tour</button>':''}${S.tourId==='2026'&&RIDE()&&S.admin?'<button type="button" class="btn small" data-ride="import26crew">Bring in 2026 crew results</button>':''}</div>
+     <div class="planbar"><button type="button" class="btn small" data-act="newtour">New tour</button>${has2026||!S.admin||inIosApp()?'':'<button type="button" class="btn small" data-act="import2026">Bring in the 2026 tour</button>'}<button type="button" class="btn small" data-act="announce">Send the crew an update</button>${canDeleteTour(T)?'<button type="button" class="btn small danger" data-act="deltour">Delete tour</button>':''}${S.tourId==='2026'&&RIDE()&&S.admin?'<button type="button" class="btn small" data-ride="import26crew">Bring in 2026 crew results</button>':''}</div>
      ${S.anns.length?`<details class="sent"><summary>Updates (${S.anns.length})</summary>${S.anns.map(a=>`<div class="prow"><div class="pmain"><small>${a.kind==='publish'?'Published':'Update'} by ${esc(a.by||'?')}, ${ago(a.at)}</small>${esc(a.text)}</div><div class="pact"><button type="button" class="ib" data-del="ann|${esc(a.id)}" aria-label="Delete update">✕</button></div></div>`).join('')}</details>`:''}</div>`;
   h+=featuresCard()+(typeof breaksCard==='function'?breaksCard():'');
   const secs=[['route','Route'],['bakeries','Bakeries'],['nights','Nights'],['crew','Crew'],['brief','Brief']].filter(([k])=>!['bakeries','nights'].includes(k)||feat(k));
@@ -697,7 +702,7 @@ document.addEventListener('change',e=>{ if(!e.target.matches('#dlg [name="rpick"
 function roleDialog(i){
   const isNew=i==null, r=isNew?{}:(S.tour.roles||[])[i]||{};
   dlg(`<h3>${isNew?'Add a role':'Edit role'}</h3>
-   <label class="fl">Role<input name="role" list="rolelist" value="${esc(r.role||'')}" maxlength="60" placeholder="e.g. Koala Court judge"></label><datalist id="rolelist">${ROLE_PRESETS.map(x=>`<option value="${esc(x)}">`).join('')}</datalist>
+   <label class="fl">Role<input name="role" list="rolelist" value="${esc(r.role||'')}" maxlength="60" placeholder="e.g. Sweep"></label><datalist id="rolelist">${rolePresets().map(x=>`<option value="${esc(x)}">`).join('')}</datalist>
    ${(()=>{ const names=[...new Set((S.tour.crew||[]).map(c=>c.name).filter(Boolean))].sort((a,b)=>a.localeCompare(b)), cur=r.name||'', other=!!cur&&!names.includes(cur);
      return `<label class="fl">Who<select name="rpick"><option value="">Not decided yet</option>${names.map(n=>`<option value="${esc(n)}"${n===cur?' selected':''}>${esc(n)}</option>`).join('')}<option value="__other"${other?' selected':''}>Someone else…</option></select></label>
      ${names.length?'':'<p class="hint" style="margin:-4px 0 8px">Nobody’s on the crew list yet. Add riders in the crew list, or choose Someone else.</p>'}
@@ -980,7 +985,7 @@ document.addEventListener('click',async e=>{
   if(act==='addrole')return roleDialog();
   if(act==='addbrief')return briefDialog();
   if(act==='announce')return announceDialog(false);
-  if(act==='starterroles'){ const roles=['Tour leader','2IC','Sweep','Koala Court judge','Koala Court deputy','Dinner bookings'].map(role=>({role,name:''}));
+  if(act==='starterroles'){ const roles=['Tour leader','2IC','Sweep','Koala Court judge','Koala Court deputy','Dinner bookings'].filter(x=>!(inIosApp()&&/koala/i.test(x))).map(role=>({role,name:''}));
     try{await FB.update(`tours/${S.tourId}`,{roles,...stamp()}); toast('Roles added. Tap each one to pick who.');}catch(x){toast('Couldn’t add those.')} return }
   if(act==='copybrief'){ const others=shownTours().filter(t=>t.id!==S.tourId&&(t.brief||[]).length);
     return dlg(`<h3>Copy brief</h3><label class="fl">From<select name="from">${others.map(t=>`<option value="${esc(t.id)}">${esc(t.name||t.id)} (${t.brief.length} cards)</option>`).join('')}</select></label><div class="dbtns"><button type="button" class="btn primary" data-save="copybrief">Copy</button><button type="button" class="btn" data-close>Cancel</button></div>`); }
@@ -1203,7 +1208,7 @@ async function import2026(){
    and the "not on a tour yet" screen open it again. */
 const GS={i:0,steps:[]};
 const gsIc=d=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-const inApp=()=>window.navigator.standalone===true||(window.matchMedia&&matchMedia('(display-mode: standalone)').matches);
+const inApp=()=>window.navigator.standalone===true||(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)||!!(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform()); // v5.13: the iPhone app needs no Home Screen step
 function gsSteps(){ const T=S.tour, f=k=>!!T&&feat(k), canPlan=S.editor||S.admin||!T, out=[];
   out.push({ic:typeof PIC!=='undefined'?PIC.bike:icon.today,h:'Welcome to Ride Together',p:`Everything for the ride in one place: the route, the stops, where you’re sleeping and eating, and the crew.${T?` You’re on <b>${esc(T.name||'a tour')}</b>.`:''} Here’s a quick look around.`});
   if(!inApp())out.push({ic:gsIc('<path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/>'),h:'Add it to your Home Screen',p:'In Safari, tap the <b>Share</b> button, then <b>Add to Home Screen</b>. Ride Together then opens full screen like any other app, and keeps working when signal is weak.'});
@@ -1447,10 +1452,10 @@ document.addEventListener('change',e=>{ const r=e.target.closest('#dlg input[nam
   const w=$('#ndayswrap'); if(w)w.hidden=day; const n=$('#kindnote'); if(n)n.hidden=!(day&&S.days.length>1&&!$('#ndayswrap'));
   const lab=$('#dlg [name="startDate"]'); if(lab&&lab.closest('label')&&lab.closest('label').firstChild.nodeType===3)lab.closest('label').firstChild.textContent=$('#ndayswrap')?'Start date (optional)':(day?'Date':'Day 1 date'); });
 function featuresCard(){
-  const on=FEATURES.filter(([k])=>feat(k)).length;
-  return `<details class="card featcard" data-k="feat"><summary><b>Features</b><small>${on===FEATURES.length?'All on':`${on} of ${FEATURES.length} on`}${S.tour.kind==='day'?' · day ride':''}</small></summary>
+  const FS=FEATURES.filter(([k])=>!appOff(k)), on=FS.filter(([k])=>feat(k)).length;
+  return `<details class="card featcard" data-k="feat"><summary><b>Features</b><small>${on===FS.length?'All on':`${on} of ${FS.length} on`}${S.tour.kind==='day'?' · day ride':''}</small></summary>
     <p class="muted" style="font-size:13.5px;margin:2px 0 8px">Turn off what this tour doesn’t need. Nothing is deleted: turning a feature back on brings it all back.</p>
-    <div class="featlist">${FEATURES.map(([k,l,d])=>`<label class="feat"><span><b>${l}</b><small>${d}</small></span><input type="checkbox" role="switch" data-feat="${k}"${feat(k)?' checked':''}${S.editor?'':' disabled'}><i aria-hidden="true"></i></label>`).join('')}</div></details>`;
+    <div class="featlist">${FEATURES.filter(([k])=>!appOff(k)).map(([k,l,d])=>`<label class="feat"><span><b>${l}</b><small>${d}</small></span><input type="checkbox" role="switch" data-feat="${k}"${feat(k)?' checked':''}${S.editor?'':' disabled'}><i aria-hidden="true"></i></label>`).join('')}</div></details>`;
 }
 document.addEventListener('change',async e=>{ const c=e.target.closest('[data-feat]'); if(!c||!S.tour)return;
   const f={...(S.tour.features||{})}; if(c.checked)delete f[c.dataset.feat]; else f[c.dataset.feat]=false;

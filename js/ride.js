@@ -995,7 +995,7 @@ function locCard(){ if(!feat('live')||!S.tour||!canRide())return '';
     ${on?`<p class="locme"><span class="livedot"></span><span class="loctxt">Sharing your location until ${esc(t12(toHM(new Date(LOC.until).getHours()*60+new Date(LOC.until).getMinutes())))}${LOC.err?`<small class="locerr">${esc(LOC.err)}</small>`:''}</span><button type="button" class="btn small" data-locstop>Stop</button></p>`
       :`<p class="muted" style="margin:0 0 8px">Let the crew see where you are on a map. You choose how long.</p><div class="planbar"><button type="button" class="btn small primary" data-locshare="60">Share for 1 hour</button><button type="button" class="btn small" data-locshare="day">Until tonight</button></div>`}
     ${L.length?`<div class="map locmap"></div><ul class="loclist">${locRows()}</ul>`:`<p class="muted" style="margin:8px 0 0">Nobody’s sharing their location right now.</p>`}
-    <p class="hint" style="margin:8px 0 0">Your phone only sends your spot while Ride Together is open on screen. Lock it or switch apps and the crew sees your last spot and how long ago. Only people on this tour can see it.</p></div>`; }
+    <p class="hint" style="margin:8px 0 0">${window.NATIVE_BG_LOCATION?'It keeps sharing with your phone locked or in another app, until your time runs out or you stop.':'Your phone only sends your spot while Ride Together is open on screen. Lock it or switch apps and the crew sees your last spot and how long ago.'} Only people on this tour can see it.</p></div>`; }
 async function drawLocMap(){ const el=$('.locmap'); if(!el||el._drawn)return; el._drawn=true;
   try{ await loadLeaflet(); }catch(e){ el.outerHTML='<p class="muted">The map couldn’t load. Check your signal.</p>'; return; }
   if(!document.body.contains(el))return;
