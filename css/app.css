@@ -1329,3 +1329,11 @@ details.sfmore summary,details.bakmap summary{text-decoration:underline;text-dec
 /* v5.4.3: dialog errors sit in the sticky button bar, so they stay on screen above the keyboard */
 .dbtns .dlgerr,.dbtns .planbar{flex-basis:100%;margin:0}
 #sameyear .err{margin:0;font-size:inherit}
+
+/* v5.6: Stop times card, and the note about stops with times set by hand */
+.brklist{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--space-3)}
+.brklist .fl{margin:0}
+.brkin{display:flex;align-items:center;gap:6px}
+.brkin input{width:100%;min-width:0}
+.brkin small{color:var(--color-text-muted)}
+.autonote{font-size:13px;color:var(--color-text-muted);margin:8px 0 0}
