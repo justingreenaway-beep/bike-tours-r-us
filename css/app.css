@@ -1389,3 +1389,9 @@ details.sfmore summary,details.bakmap summary{text-decoration:underline;text-dec
 .invbtns{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 4px}
 .reqbtns{display:flex;gap:6px}
 .joinnote{background:var(--color-surface-raised,var(--soft));border:1px solid var(--color-border);border-radius:var(--radius-md);padding:10px 12px;font-size:14px;margin:0 0 12px;text-align:center}
+
+/* v5.12: Tour pass */
+.passline{font-size:13.5px;color:var(--color-text-muted);margin:8px 0 0}
+.passline.ok{color:var(--color-text)}
+.passdlg .passlist{margin:4px 0 10px;padding-left:20px}
+.passdlg .passlist li{margin:4px 0}
