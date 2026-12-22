@@ -206,7 +206,7 @@ function rowMenu(spec){
   if(kind==='dinner'){ const D=dinnerFor(key), d=S.days.find(x=>x.id===key); if(!D)return; title=D.place||'Dinner';
     items=B(`data-editdinner="${esc(key)}"`,'✎ Edit dinner')+B(`data-eatfind="${esc(key)}"`,'🔍 Find somewhere else')+B(`data-dinbook="${esc(key)}"`,D.booked?'✗ Mark as not booked':'✓ Mark as booked')+B(`data-dincopy="${esc(key)}"`,'📋 Copy booking details')+B(`data-dinsame="${esc(key)}"`,'⎘ Same venue another night…')+B(`data-del="dinner|${esc(key)}"`,'Delete dinner','del'); }
   if(kind==='crew'){ title=key; const role=roleOf(extra);
-    items=B(`data-editcrew="${esc(key)}|${esc(extra||'')}"`,'✎ Edit')
+    items=B(`data-editcrew="${esc(key)}|${esc(extra||'')}"`,'✎ Edit')+(extra?B(`data-invite="${esc(key)}|${esc(extra)}"`,'✉ Send an invite'):'')
       +(role==='owner'||!extra?'':role==='editor'?B(`data-crewrole="rider|${esc(extra)}"`,'Make a rider (can’t edit)'):B(`data-crewrole="editor|${esc(extra)}"`,'Make an editor (can change this tour)'))
       +(role==='owner'?'':B(`data-del="crew|${esc(key)}|${esc(extra||'')}"`,'Remove from the crew list','del')); }
   if(L&&FROZEN_LISTS.includes(kind))items=items.replace(/<button type="button"( class="del")? data-(?!pickday)/g,m=>m.replace('<button','<button disabled'));

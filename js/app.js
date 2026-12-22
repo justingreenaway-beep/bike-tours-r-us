@@ -2,7 +2,7 @@
    Tours live in Firestore: tours/{tourId} with days, stops, bakeries, nights and announcements sub-collections.
    Editors (set once in Firestore at admins/editors) see the Plan tab; riders see published tours they're a member of. */
 'use strict';
-const APP_VERSION='5.10.1';
+const APP_VERSION='5.11';
 const $=(q,r=document)=>r.querySelector(q), $$=(q,r=document)=>[...r.querySelectorAll(q)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const COLOURS=['blue','orange','green','purple','red'];
@@ -106,7 +106,9 @@ const icon={today:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 
 /* ---------- boot & auth ---------- */
 let authMode='in';
-function showAuth(msg){ $('#boot').hidden=true; $('#app').hidden=true; $('#auth').hidden=false; $('#aumsg').textContent=msg||''; }
+function showAuth(msg){ $('#boot').hidden=true; $('#app').hidden=true; $('#auth').hidden=false; $('#aumsg').textContent=msg||'';
+  const J=typeof pendingJoin==='function'&&pendingJoin(); let n=$('#joinnote'); // v5.11: arrived from an invite link
+  if(J){ if(!n){ $('.authin h1').insertAdjacentHTML('afterend','<p id="joinnote" class="joinnote"></p>'); n=$('#joinnote'); } n.textContent=`You’re invited to ${J.n||'a tour'}. Create an account, or sign in if you have one, to join.`; } }
 function setAuthMode(m){ authMode=m; $$('[data-authmode]').forEach(b=>{const on=b.dataset.authmode===m;b.classList.toggle('on',on);b.setAttribute('aria-selected',on)});
   $('#aupw2wrap').hidden=m!=='up'; $('#augo').textContent=m==='up'?'Create account':'Sign in'; $('#aupw').autocomplete=m==='up'?'new-password':'current-password'; $('#aumsg').textContent=''; }
 function authError(e){ const c=(e&&e.code)||''; return /invalid-credential|wrong-password|user-not-found/.test(c)?'That email and password don\u2019t match.':/email-already-in-use/.test(c)?'There\u2019s already an account with that email. Sign in instead.':/weak-password/.test(c)?'Use at least 6 characters for the password.':/invalid-email/.test(c)?'Check the email address.':/network/.test(c)?'No signal. Try again when you have reception.':/too-many/.test(c)?'Too many tries. Wait a few minutes.':`Couldn\u2019t do that (${c||'unknown error'}).`; }
@@ -138,6 +140,7 @@ async function enter(u){
   const saved=localStorage.getItem('tru-tour');
   const pick=S.tours.find(t=>t.id===saved)||pickDefaultTour();
   if(pick) openTour(pick.id); else { S.tourId=null; S.tour=null; render(); }
+  setTimeout(joinMaybe,600); // v5.11: came from an invite link
   setTimeout(gsMaybe,900); // v5.9: first time on this phone
 }
 async function loadTours(){
@@ -181,6 +184,7 @@ function openTour(id){
   S.unsub.push(FB.watchCol(`tours/${id}/bakeries`,docs=>{S.bakeries=docs.map(d=>({id:d.id,...d.data}));render();},err));
   S.unsub.push(FB.watchCol(`tours/${id}/nights`,docs=>{S.nights=docs.map(d=>({id:d.id,...d.data}));render();},err));
   S.reports=[]; if(canEditTour(S.tour))S.unsub.push(FB.watchCol(`tours/${id}/reports`,docs=>{S.reports=docs.filter(d=>d.exists!==false).map(d=>({id:d.id,...d.data}));render();},()=>{}));
+  S.requests=[]; if(canEditTour(S.tour))S.unsub.push(FB.watchCol(`tours/${id}/requests`,docs=>{S.requests=docs.filter(d=>d.exists!==false).map(d=>({id:d.id,...d.data}));render();},()=>{})); // v5.11: asking to join
   S.unsub.push(FB.watchCol(`tours/${id}/dinners`,docs=>{S.dinners=docs.filter(d=>d.exists!==false).map(d=>({id:d.id,...d.data}));render();},err));
   if(RIDE()){ S.unsub.push(...rideWatch(id)); setTimeout(()=>wxFetch(false),500); }
   S.unsub.push(FB.watchCol(`tours/${id}/announcements`,docs=>{S.annsAll=docs.filter(d=>d.exists!==false).map(d=>({id:d.id,...d.data})).sort((a,b)=>tsMs(b.at)-tsMs(a.at)); S.anns=S.annsAll.filter(a=>!(typeof isBlocked==='function'&&isBlocked(a.uid))); render();},err));
@@ -356,8 +360,8 @@ function viewPlan(){
   const has2026=S.tours.some(t=>t.id==='2026');
   const empty=!days.length&&!S.bakeries.length, others=shownTours().filter(t=>t.id!==S.tourId);
   ensureVerifyCheck();
-  const nrep=(S.reports||[]).filter(r=>r.status==='open').length;
-  let h=`<div class="plan">${verifyNotice()}${nrep?`<div class="notice">${nrep} report${nrep===1?'':'s'} from riders to review. <button type="button" class="linkb" data-psec="crew">Review</button></div>`:''}${S.tourId==='2026'&&empty?'<div class="notice"><b>The 2026 route didn’t come through.</b> The days, stops and bakeries are missing. <div class="planbar"><button type="button" class="btn small primary" data-act="import2026">Reload 2026 details</button></div></div>':''}
+  const nrep=(S.reports||[]).filter(r=>r.status==='open').length, nreq=(S.requests||[]).length;
+  let h=`<div class="plan">${verifyNotice()}${nreq?`<div class="notice">${nreq===1?`${esc(S.requests[0].name||'Someone')} is`:`${nreq} people are`} asking to join this tour. <button type="button" class="linkb" data-psec="crew">See who</button></div>`:''}${nrep?`<div class="notice">${nrep} report${nrep===1?'':'s'} from riders to review. <button type="button" class="linkb" data-psec="crew">Review</button></div>`:''}${S.tourId==='2026'&&empty?'<div class="notice"><b>The 2026 route didn’t come through.</b> The days, stops and bakeries are missing. <div class="planbar"><button type="button" class="btn small primary" data-act="import2026">Reload 2026 details</button></div></div>':''}
    ${S.tourId!=='2026'&&empty&&others.length?'<div class="notice">This tour has no days or bakeries yet. Start from an earlier tour’s route? <div class="planbar"><button type="button" class="btn small primary" data-act="copyroute">Copy route and bakeries</button></div></div>':''}${L?'<p class="notice">This tour is locked, so its route can\u2019t be changed. Unlock it below to edit.</p>':''}
    <h2>Tour Planner</h2><div class="card"><div class="prow" style="border:0;padding-top:0"><div class="pmain"><b>${esc(T.name||T.id)}</b><small>${T.startDate?`${T.kind==='day'?'Day ride: ':'Day 1: '}${esc(longDate(dateFor({offset:0})))}`:'No start date yet'}${T.subtitle?` \u2022 ${esc(T.subtitle)}`:''}</small>${ownerLine(T)}</div><div class="pact"><button type="button" class="btn small" data-act="edittour"${L?' disabled':''}>Edit</button></div></div>
      <div class="statusrow" role="group" aria-label="Who can see it">${[['draft','Draft'],['published','Published'],['locked','Locked']].map(([k,l])=>`<button type="button" class="btn small" data-status="${k}" aria-pressed="${T.status===k}">${l}</button>`).join('')}</div>
@@ -380,11 +384,11 @@ function planCrew(){
   const T=S.tour, roles=T.roles||[];
   const crew=(T.crew||[]).slice().sort((a,b)=>String(a.name).localeCompare(b.name));
   const RP={owner:'<span class="pill role own">Owner</span>',editor:'<span class="pill role">Editor</span>',rider:''};
-  let h=RC+`<h2>Crew list</h2><div class="card"><p class="muted" style="margin:0 0 6px;font-size:14px">Everyone with an email here can see this tour once it\u2019s published. They sign up in the app with that email. <b>Editors</b> can change everything on this tour (and see it while it\u2019s a draft); only the owner can delete it.</p>
+  let h=RC+(typeof requestsCard==='function'?requestsCard():'')+`<h2>Crew list</h2><div class="card"><p class="muted" style="margin:0 0 6px;font-size:14px">Everyone with an email here can see this tour once it\u2019s published. They sign up in the app with that email. <b>Editors</b> can change everything on this tour (and see it while it\u2019s a draft); only the owner can delete it.</p>
     <div class="rlist flush">${crew.map(c=>rrowHtml({kind:'crew',rid:c.name,title:esc(c.name||'No name')+' '+RP[roleOf(c.email)],sub:c.email?esc(c.email):'',
       warns:c.email?[]:['No email yet, so they can\u2019t see the tour'],open:`data-editcrew="${esc(c.name)}|${esc(c.email||'')}"`,menu:`crew|${c.name}|${c.email||''}`})).join('')||'<p class="muted">Nobody yet.</p>'}</div>
     <p class="muted" style="font-size:13px;margin:6px 0 0">Always in name order.</p>
-    <div class="planbar"><button type="button" class="btn primary small" data-act="addcrew">+ Add rider</button>${shownTours().filter(t=>t.id!==S.tourId).length?'<button type="button" class="btn small" data-act="copycrew">Copy crew from another tour</button>':''}</div></div>`;
+    <div class="planbar"><button type="button" class="btn primary small" data-act="addcrew">+ Add rider</button><button type="button" class="btn small" data-act="invite">Invite the crew</button>${shownTours().filter(t=>t.id!==S.tourId).length?'<button type="button" class="btn small" data-act="copycrew">Copy crew from another tour</button>':''}</div></div>`;
   h+=`<h2>Roles</h2><div class="card"><p class="muted" style="margin:0 0 6px;font-size:14px">Shown to riders under “The crew” in the roadbook. Day leaders and sweeps are set on each day in Route.</p>
     <div class="rlist flush" data-rlist="roles">${roles.map((r,i)=>rrowHtml({kind:'roles',rid:i,grip:true,title:esc(r.role),sub:esc(r.name||'Nobody yet'),
       warns:r.name&&!crewNames().includes(r.name)?[`${r.name} isn’t on the crew list`]:[],open:`data-editrole="${i}"`,menu:`roles|${i}`})).join('')||'<p class="muted">No roles yet.</p>'}</div>
@@ -1223,6 +1227,67 @@ document.addEventListener('click',e=>{ const b=e.target.closest('[data-gs]'); if
 function gsMaybe(){ let seen=true; try{ seen=!!localStorage.getItem('tru-started'); }catch(e){}
   if(seen||!S.user)return; if($('#dlg').open){ setTimeout(gsMaybe,1500); return; } gsOpen(); }
 
+/* ---------- v5.11: invite the crew ----------
+   Plan > Crew "Invite the crew" (anyone) and a rider's ⋯ "Send an invite" (that person, with the email they're listed under).
+   The invite is editable text with a join link (?join={tourId}&n={name}); Share opens the phone's share sheet (Messages,
+   WhatsApp, Mail…), and there are Message (sms:), Email (mailto:) and Copy. Opening the link keeps the join on this phone
+   ('tru-join', sessionStorage) through sign-in or sign-up. If the tour is already theirs it opens; otherwise they can ask to
+   join: tours/{t}/requests/{uid} {uid,email,name,at} (rules v6: create your own; editors read and delete). Editors see
+   "Asking to join" in Plan > Crew: Add to the crew (setCrew) or Decline (deletes the request). */
+const appUrl=()=>location.origin+location.pathname.replace(/index\.html$/,'');
+const joinUrl=T=>`${appUrl()}?join=${encodeURIComponent(T.id)}&n=${encodeURIComponent(T.name||'')}`;
+(()=>{ try{ const q=new URLSearchParams(location.search), id=q.get('join'); if(!id)return;
+  sessionStorage.setItem('tru-join',JSON.stringify({id,n:q.get('n')||''})); q.delete('join'); q.delete('n');
+  history.replaceState(null,'',location.pathname+(q.toString()?'?'+q:'')+location.hash); }catch(e){} })();
+const pendingJoin=()=>{ try{ return JSON.parse(sessionStorage.getItem('tru-join')||'null'); }catch(e){ return null; } };
+function inviteText(T,c){ const first=c&&c.name?String(c.name).split(' ')[0]:'', d=T.startDate?longDate(dateFor({offset:0},T)):'';
+  return `G’day${first?' '+first:''}, you’re invited on ${T.name||'our tour'}${d?`, starting ${d}`:''}${T.meet?`, meeting at ${T.meet}`:''}.\n\n`
+    +`Ride Together has the route, the stops, where we’re staying and the crew updates. Open this link on your phone:\n${joinUrl(T)}\n\n`
+    +(c&&c.email?`Create an account with ${c.email}, the email I’ve put you on the crew list with.`:`Create an account with your email, then tap Ask to join and I’ll let you in.`)
+    +`\nOn an iPhone, open it in Safari, then Share › Add to Home Screen to keep it handy.`; }
+function inviteDialog(c){ const T=S.tour; if(!T)return;
+  dlg(`<h3>${c?`Invite ${esc(c.name)}`:'Invite the crew'}</h3>
+    <p class="muted" style="margin:-2px 0 8px">${c?`Send it however you like. They’ll see the tour once they sign up with ${esc(c.email)}.`:'Send it to anyone. People on the crew list go straight to the tour; anyone else can ask to join, and you choose who gets in.'}</p>
+    ${T.status==='draft'?'<p class="warnbox">This tour is still a draft. Riders won’t see it until you publish it in the Tour Planner.</p>':''}
+    <label class="fl">The message (change it if you like)<textarea name="invtext" rows="9">${esc(inviteText(T,c))}</textarea></label>
+    <div class="invbtns">${navigator.share?'<button type="button" class="btn primary" data-inv="share">Share…</button>':''}<button type="button" class="btn" data-inv="sms">Message</button><button type="button" class="btn" data-inv="mail" data-to="${esc(c&&c.email||'')}">Email</button><button type="button" class="btn" data-inv="copy">Copy</button></div>
+    <div class="dbtns"><button type="button" class="btn" data-close>Done</button></div>`); }
+document.addEventListener('click',async e=>{ const b=e.target.closest('[data-inv]'); if(!b)return; const txt=val('invtext'), T=S.tour, subj=`You’re invited: ${T&&T.name||'our tour'}`;
+  const a=b.dataset.inv;
+  if(a==='share'){ try{ await navigator.share({title:subj,text:txt}); }catch(x){} return; }
+  if(a==='sms'){ location.href=`sms:${/iPhone|iPad|Macintosh/.test(navigator.userAgent)?'&':'?'}body=${encodeURIComponent(txt)}`; return; }
+  if(a==='mail'){ location.href=`mailto:${encodeURIComponent(b.dataset.to||'').replace('%40','@')}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(txt)}`; return; }
+  if(a==='copy'){ try{ await navigator.clipboard.writeText(txt); toast('Copied. Paste it into a message or email.'); }catch(x){ prompt('Copy this:',txt); } } });
+document.addEventListener('click',e=>{ if(e.target.closest('[data-act="invite"]')){ inviteDialog(null); return; }
+  const p=e.target.closest('[data-invite]'); if(p){ const [n,em]=p.dataset.invite.split('|'); inviteDialog({name:n,email:em}); } });
+/* opening a join link: straight into the tour if it's theirs, else ask to join */
+async function joinMaybe(){ const J=pendingJoin(); if(!J||!S.user)return; if($('#dlg').open){ setTimeout(joinMaybe,1200); return; }
+  const mine=S.tours.find(t=>t.id===J.id);
+  if(mine){ try{ sessionStorage.removeItem('tru-join'); }catch(e){} if(S.tourId!==J.id)openTour(J.id); S.tab='today'; render(); toast(`Welcome to ${mine.name||'the tour'}`); return; }
+  let seen=null; try{ seen=await FB.get(`tours/${J.id}`); }catch(e){}
+  if(seen&&seen.exists){ try{ sessionStorage.removeItem('tru-join'); }catch(e){}
+    dlg(`<h3>${esc(seen.data.name||J.n||'The tour')}</h3><p>You’re on the crew list. The organiser is still planning it, so it’ll show up here once they publish it.</p><div class="dbtns"><button type="button" class="btn primary" data-close>OK</button></div>`); return; }
+  dlg(`<h3>Join ${esc(J.n||'the tour')}?</h3><p>You’re not on this tour’s crew list yet${S.user.email?` as <b>${esc(S.user.email)}</b>`:''}. Ask to join and the organiser can let you in.</p>
+    <label class="fl">Your name, as the crew knows you<input name="jname" value="${esc(myName()||'')}" maxlength="40"></label>
+    <div class="dbtns"><button type="button" class="btn primary" data-joinask>Ask to join</button><button type="button" class="btn" data-joinno>Not now</button></div>`); }
+document.addEventListener('click',async e=>{
+  if(e.target.closest('[data-joinno]')){ try{ sessionStorage.removeItem('tru-join'); }catch(x){} closeDlg(); return; }
+  if(!e.target.closest('[data-joinask]'))return; const J=pendingJoin(); if(!J)return closeDlg();
+  const name=val('jname'); if(!name){ dlgError('Add your name so the organiser knows who you are.'); return; }
+  try{ await FB.set(`tours/${J.id}/requests/${S.user.uid}`,{uid:S.user.uid,email:S.user.email,name,at:FB.now()}); try{ sessionStorage.removeItem('tru-join'); }catch(x){}
+    dlg(`<h3>Asked</h3><p>The organiser of ${esc(J.n||'the tour')} will see your request. Once they let you in, the tour shows up here (tap <b>Check again</b> if it doesn’t).</p><div class="dbtns"><button type="button" class="btn primary" data-close>OK</button></div>`); }
+  catch(x){ dlgError(x&&x.code==='permission-denied'?`You’ve already asked, or this link is out of date. Send the organiser your email (${S.user.email}) and they can add you.`:'Couldn’t send it. Check your signal and try again.'); } });
+/* Plan > Crew: requests to join */
+function requestsCard(){ const L=(S.requests||[]).slice().sort((a,b)=>tsMs(a.at)-tsMs(b.at)); if(!L.length)return '';
+  return `<h2>Asking to join</h2><div class="card"><p class="muted" style="margin:0 0 6px;font-size:14px">They opened your invite link. Add them to the crew list, or decline.</p>
+    <div class="rlist flush">${L.map(r=>`<div class="rrow"><div class="rmain"><b>${esc(r.name||'Someone')}</b><small>${esc(r.email||'')} · asked ${esc(ago(r.at))}</small></div><div class="pact reqbtns"><button type="button" class="btn small primary" data-req="add|${esc(r.id)}">Add</button><button type="button" class="btn small" data-req="no|${esc(r.id)}">Decline</button></div></div>`).join('')}</div></div>`; }
+document.addEventListener('click',async e=>{ const b=e.target.closest('[data-req]'); if(!b)return; const [a,id]=b.dataset.req.split('|'), r=(S.requests||[]).find(x=>x.id===id); if(!r)return;
+  b.disabled=true;
+  try{ if(a==='add'){ const crew=(S.tour.crew||[]).slice(); if(!crew.some(c=>lc(c.email)===lc(r.email))){ let nm=r.name||r.email.split('@')[0]; if(crew.some(c=>c.name===nm))nm=`${nm} (${r.email.split('@')[0]})`; crew.push({name:nm,email:lc(r.email)}); await setCrew(crew); }
+      await FB.del(tp('requests',id)); toast(`${r.name||r.email} is on the crew`); }
+    else{ await FB.del(tp('requests',id)); toast('Request declined'); } }
+  catch(x){ b.disabled=false; toast('Couldn’t do that. Check your signal.'); } });
+
 /* ---------- start (after ride.js has loaded) ---------- */
 function start(){
 if(!cfgOk){ $('#bootmsg').textContent='This copy isn\u2019t connected to Firebase yet. Paste the Firebase config into js/config.js (see README).'; }
@@ -1235,7 +1300,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 
 /* ---------- delete a tour (editors) ----------
    Firestore doesn't delete sub-collections with their parent, so each one is listed and deleted in batches first. */
-const TOUR_PARTS=['days','stops','bakeries','nights','dinners','reports','announcements','riders','live','wall','wallfull','extras'];
+const TOUR_PARTS=['days','stops','bakeries','nights','dinners','reports','requests','announcements','riders','live','wall','wallfull','extras'];
 async function deleteTourDialog(){
   const T=S.tour; if(!T||!canDeleteTour(T))return;
   if(T.status==='locked') return dlg(`<h3>Delete ${esc(T.name||T.id)}</h3><p>This tour is locked. Unlock it first (tap Draft or Published above) if you really want to delete it.</p><div class="dbtns"><button type="button" class="btn" data-close>OK</button></div>`);
