@@ -21,13 +21,15 @@ const hm2min=hm=>{ if(!hm)return null; const [h,m]=String(hm).split(':').map(Num
 const min2hm=m=>m==null?'':`${pad(Math.floor(m/60)%24)}:${pad(Math.round(m%60))}`;
 
 /* ---------- data ---------- */
-function rideReset(){ R.ridersFor=null; R.riders={}; R.live=null; R.livePos={}; R.wall=[]; R.extras=[]; R.wallAll=[]; R.extrasAll=[]; R.kcNight=null; R.quiz=null; }
+function rideReset(){ R.ridersFor=null; R.riders={}; R.live=null; R.livePos={}; R.locs={}; R.wall=[]; R.extras=[]; R.wallAll=[]; R.extrasAll=[]; R.kcNight=null; R.quiz=null; }
 function rideWatch(id){
-  rideReset();
+  rideReset(); R.liveSeen=false; if(typeof locResume==='function')setTimeout(()=>locResume(id),0);
   const quiet=()=>{};
   return [
     FB.watchCol(`tours/${id}/riders`,docs=>{ R.riders={}; docs.forEach(d=>{ if(d.exists)R.riders[d.id]=d.data; }); R.ridersFor=id; applyBlocks(); markSeen(id); render(); if(typeof PV!=='undefined'&&PV.el&&!PV.el.hidden)pvActions(); },quiet),
-    FB.watchCol(`tours/${id}/live`,docs=>{ R.live=null; R.livePos={}; docs.forEach(d=>{ if(!d.exists)return; if(d.id==='pos')R.live=d.data; else if(d.id.startsWith('pos-'))R.livePos[d.id]=d.data; }); render(); },quiet),
+    FB.watchCol(`tours/${id}/live`,docs=>{ const was=JSON.stringify([R.live,R.livePos]); R.live=null; R.livePos={}; R.locs={};
+      docs.forEach(d=>{ if(!d.exists)return; if(d.id==='pos')R.live=d.data; else if(d.id.startsWith('pos-'))R.livePos[d.id]=d.data; else if(d.id.startsWith('loc-'))R.locs[d.id.slice(4)]=d.data; });
+      if(JSON.stringify([R.live,R.livePos])!==was||!R.liveSeen){ R.liveSeen=true; render(); } else if($('.loccard'))locRefresh(); },quiet), // v5.7: shared locations only redraw their card
     FB.watchCol(`tours/${id}/wall`,docs=>{ R.wallAll=docs.filter(d=>d.exists).map(d=>({id:d.id,...d.data})); applyBlocks(); render(); },quiet),
     FB.watchCol(`tours/${id}/extras`,docs=>{ R.extrasAll=docs.filter(d=>d.exists).map(d=>({id:'x:'+d.id,docId:d.id,extra:true,...d.data})); applyBlocks(); render(); },quiet)
   ];
@@ -266,6 +268,7 @@ function checklistCard(){
   return `<div class="tdcard"><h3 class="tdh">Before you go</h3><ul class="check">${checkItems().map(t=>{ const k=checkKey(t), on=!!c[k];
     return `<li><button type="button" class="box${on?' on':''}" data-check="${esc(k)}" aria-pressed="${on}" aria-label="${esc(t)}">${on?'\u2713':''}</button><span>${esc(t)}</span></li>`; }).join('')}</ul></div>`;
 }
+const locFor=st=>st.stage==='week'||st.stage==='ride'||locList().length||locSharing()?locCard():''; // v5.7
 function rideToday(){
   markSeen(S.tourId);
   const T=S.tour, st=tourStage();
@@ -273,27 +276,27 @@ function rideToday(){
   const fcol=`var(--${esc(st.firstG.d.colour||'blue')})`;
   if(st.stage==='before'){
     const gd=groupDays(), km=gd.reduce((a,d)=>a+dayKm(d),0);
-    return `<p class="hi">G\u2019day ${esc(firstName())}</p><p class="hisub">${esc(T.name)} is taking shape.</p>${youCard(st)}
+    return `<p class="hi">G\u2019day ${esc(firstName())}</p><p class="hisub">${esc(T.name)} is taking shape.</p>${youCard(st)}${locFor(st)}
       <div class="tdmain" style="--c:${fcol}"><span class="tag">${T.kind==='day'?'Next ride':'Next tour'}</span><h2>${st.days} days to go</h2><p class="muted" style="margin:0">${esc(longDate(st.firstG.date))}${T.meet?' \u00b7 '+esc(T.meet):''}</p>
         <div class="stats"><div>${gd.length}<small>riding days</small></div><div>${km?Math.round(km).toLocaleString():'\u2014'}<small>km</small></div>${feat('bakeries')?`<div>${tourBakIds().length}<small>bakeries</small></div>`:''}</div></div>
       <div class="tdcard"><h3 class="tdh">The route so far</h3>${routeList()}<p style="margin:8px 0 0"><button type="button" class="linkb" data-tab-go="roadbook">Open the roadbook</button></p></div>
       ${whosComing()}`;
   }
   if(st.stage==='week'){
-    return `<p class="hi">G\u2019day ${esc(firstName())}</p><p class="hisub">${st.days===1?(T.kind==='day'?'The ride’s tomorrow.':'Tour starts tomorrow.'):`${st.days} sleeps. Time to get the bike ready.`}</p>${youCard(st)}
+    return `<p class="hi">G\u2019day ${esc(firstName())}</p><p class="hisub">${st.days===1?(T.kind==='day'?'The ride’s tomorrow.':'Tour starts tomorrow.'):`${st.days} sleeps. Time to get the bike ready.`}</p>${youCard(st)}${locFor(st)}
       <div class="tdmain" style="--c:${fcol}"><span class="tag">${esc(st.firstG.d.label)}, ${esc(longDate(st.firstG.date))}</span><h2>${st.days===1?'Tomorrow':`${st.days} days to go`}</h2><p class="muted" style="margin:0">${esc(T.meet||st.firstG.d.title||'')}</p></div>
       ${feat('weather')?`<div class="tdcard"><h3 class="tdh">Ride-day outlook</h3>${miniOutlook()}</div>`:''}
       ${feat('checklist')?checklistCard():''}
       <p class="tdfoot"><button type="button" class="linkb" data-tab-go="roadbook">Read the tour brief in the roadbook</button></p>`;
   }
   if(st.stage==='ride'){
-    if(!st.todays.length) return `<p class="hi">Rest day, ${esc(firstName())}</p>${youCard(st)}<div class="tdmain" style="--c:${fcol}"><span class="tag">${esc(T.name)}</span><h2>No riding today</h2><p class="muted" style="margin:0">Back on the bikes soon. The full plan is in the roadbook.</p></div>`;
+    if(!st.todays.length) return `<p class="hi">Rest day, ${esc(firstName())}</p>${youCard(st)}${locFor(st)}<div class="tdmain" style="--c:${fcol}"><span class="tag">${esc(T.name)}</span><h2>No riding today</h2><p class="muted" style="margin:0">Back on the bikes soon. The full plan is in the roadbook.</p></div>`;
     const d=st.todays[0];
-    return `<p class="hi">${esc(d.label)}, ${esc(firstName())}</p>${youCard(st)}${st.todays.map(todayDay).join('')}`;
+    return `<p class="hi">${esc(d.label)}, ${esc(firstName())}</p>${youCard(st)}${locFor(st)}${st.todays.map(todayDay).join('')}`;
   }
   const rows=boardRows(), A=awards(), b=A.B, {t}=courtTotals(), wanted=Object.entries(t).filter(([,v])=>v.tot>0).sort((x,y)=>y[1].tot-x[1].tot)[0];
   const ph=R.wall.slice().sort((x,y)=>tsMs(y.at)-tsMs(x.at)).slice(0,4);
-  return `<p class="hi">What a ride, ${esc(firstName())}</p><p class="hisub">${esc(T.name)} is in the books.</p>${youCard(st)}
+  return `<p class="hi">What a ride, ${esc(firstName())}</p><p class="hisub">${esc(T.name)} is in the books.</p>${youCard(st)}${locFor(st)}
     ${feat('wrapped')?`    <div class="tdmain" style="--c:var(--purple)"><span class="tag">That\u2019s a wrap</span><h2>Your Wrapped is ready</h2><p class="muted" style="margin:0">A picture card of your tour to save or share.</p>
       <div class="planbar"><button class="btn primary" type="button" data-wrapped="me">My Wrapped</button><button class="btn" type="button" data-wrapped="crew">Crew Wrapped</button></div></div>`:''}
     ${feat('bakeries')?`    <div class="tdcard"><h3 class="tdh">The awards</h3><div class="awmini">
@@ -943,3 +946,77 @@ document.addEventListener('click',async e=>{ const b=e.target.closest('[data-act
     if($('#annpost'))$('#annpost').value=''; toast('Posted to the crew'); render(); }
   catch(x){ toast(x&&x.code==='permission-denied'?'Posting needs the latest Firebase rules. Ask the organiser.':'Couldn’t post. Check your signal.'); }
   b.disabled=false; });
+
+/* ---------- v5.7: share my location with the crew ----------
+   A rider chooses to share for an hour or until tonight. While Ride Together is open on their phone, watchPosition sends
+   their spot to tours/{t}/live/loc-{uid} {uid,name,colour,lat,lon,acc,kmh,at,atMs,until} at most once a minute, or sooner
+   after moving 150 m. Web apps can't send it from the background, so the crew sees the last spot and how long ago.
+   Stopping (or the time running out) deletes the document. The choice is kept on this phone ('tru-share') so it carries on
+   when the app is reopened. Uses the existing live rules (anyone on the tour can write there); 'live' feature switch. */
+const LOC={watch:null,tour:null,until:0,last:null,lastAt:0,err:'',map:null,marks:{},fitted:false};
+const LOC_KEY='tru-share';
+const locPath=(t,uid)=>`tours/${t}/live/loc-${uid}`;
+const locSharing=()=>LOC.watch!=null&&LOC.tour===S.tourId&&LOC.until>Date.now();
+const locMs=x=>x.atMs||tsMs(x.at);
+function locList(){ const now=Date.now(), B=typeof isBlocked==='function'?isBlocked:()=>false;
+  return Object.values(R.locs||{}).filter(x=>x&&isFinite(x.lat)&&isFinite(x.lon)&&x.until>now&&now-locMs(x)<3*3600e3&&!B(x.uid)).sort((a,b)=>String(a.name).localeCompare(String(b.name))); }
+function locAgo(x){ const m=Math.round((Date.now()-locMs(x))/60e3); return m<1?'just now':m<60?`${m} min ago`:`${Math.floor(m/60)} h ${m%60} min ago`; }
+const locStale=x=>Date.now()-locMs(x)>10*60e3;
+function locStart(how){ if(!navigator.geolocation){ toast('This phone can’t share its location.'); return; }
+  const end=new Date(); end.setHours(23,59,0,0);
+  LOC.tour=S.tourId; LOC.until=how==='day'?end.getTime():Date.now()+Number(how)*60e3; LOC.last=null; LOC.lastAt=0; LOC.err='';
+  try{ localStorage.setItem(LOC_KEY,JSON.stringify({tour:LOC.tour,until:LOC.until})); }catch(e){}
+  locWatch(); toast('Finding you…'); render(); }
+function locWatch(){ if(LOC.watch!=null)navigator.geolocation.clearWatch(LOC.watch);
+  LOC.watch=navigator.geolocation.watchPosition(locGot,locErr,{enableHighAccuracy:true,maximumAge:15000,timeout:30000}); }
+async function locGot(p){ if(LOC.watch==null||!S.user)return; if(Date.now()>LOC.until){ locStop(true); return; }
+  const c=p.coords, pt={lat:c.latitude,lon:c.longitude}, moved=LOC.last?kmBetween(LOC.last,pt)*1000:Infinity, first=!LOC.last;
+  if(moved<150&&Date.now()-LOC.lastAt<60e3)return;
+  LOC.last=pt; LOC.lastAt=Date.now();
+  const pr=typeof myProfile==='function'?myProfile():{}, data={uid:myUid(),name:me().name||myName(),colour:pr.colour||'',lat:+pt.lat.toFixed(5),lon:+pt.lon.toFixed(5),
+    acc:Math.round(c.accuracy||0),kmh:c.speed!=null&&c.speed>=0?Math.round(c.speed*3.6):null,at:FB.now(),atMs:Date.now(),until:LOC.until};
+  try{ await FB.set(locPath(LOC.tour,myUid()),data); if(LOC.err){ LOC.err=''; render(); } if(first)toast('The crew can see where you are'); }
+  catch(e){ LOC.err='Couldn’t send your location. It’ll try again when you have signal.'; LOC.lastAt=0; render(); } }
+function locErr(e){ if(e&&e.code===1){ locStop(false,true);
+    dlg(`<h3>Location is off</h3><p>Ride Together isn’t allowed to use your location. On an iPhone, open <b>Settings › Privacy &amp; Security › Location Services</b>, turn it on, then set <b>Safari Websites</b> to <b>While Using the App</b>. Then try again.</p><div class="dbtns"><button type="button" class="btn primary" data-close>OK</button></div>`); return; }
+  LOC.err='Can’t find your location right now. Still trying.'; render(); }
+async function locStop(expired,quiet){ if(LOC.watch!=null)navigator.geolocation.clearWatch(LOC.watch); LOC.watch=null;
+  const t=LOC.tour; LOC.tour=null; LOC.until=0; LOC.last=null; LOC.err=''; try{ localStorage.removeItem(LOC_KEY); }catch(e){}
+  if(t&&S.user)try{ await FB.del(locPath(t,S.user.uid)); }catch(e){}
+  if(!quiet)toast(expired?'Location sharing ended':'You’ve stopped sharing your location'); render(); }
+function locResume(id){ let s=null; try{ s=JSON.parse(localStorage.getItem(LOC_KEY)||'null'); }catch(e){}
+  if(!s||LOC.watch!=null||!S.user)return;
+  if(s.until<=Date.now()){ try{ localStorage.removeItem(LOC_KEY); }catch(e){} FB.del(locPath(s.tour,S.user.uid)).catch(()=>{}); return; }
+  if(s.tour===id&&navigator.geolocation){ LOC.tour=s.tour; LOC.until=s.until; locWatch(); } }
+function locRows(){ const L=locList(), mine=LOC.last&&locSharing()?LOC.last:null;
+  return L.map(x=>{ const you=x.uid===myUid(), d=mine&&!you?kmBetween(mine,x):null, col=AV_COLOURS.includes(x.colour)?`var(--${x.colour})`:'var(--color-text)';
+    return `<li class="${locStale(x)?'stale':''}"><span class="lkdot" style="--c:${col}"></span><span class="lkmain"><b>${you?'You':esc(x.name||'Rider')}</b><small>${esc(locAgo(x))}${x.kmh!=null&&x.kmh>3&&!locStale(x)?` · ${x.kmh} km/h`:''}${d!=null?` · ${d<1?'under 1':Math.round(d)} km away`:''}</small></span>${you?'':navMenu({lat:+x.lat,lon:+x.lon},'Go to them')}</li>`; }).join(''); }
+function locCard(){ if(!feat('live')||!S.tour||!canRide())return '';
+  const L=locList(), on=locSharing();
+  return `<div class="tdcard loccard"><h3 class="tdh">Where’s everyone</h3>
+    ${on?`<p class="locme"><span class="livedot"></span><span class="loctxt">Sharing your location until ${esc(t12(toHM(new Date(LOC.until).getHours()*60+new Date(LOC.until).getMinutes())))}${LOC.err?`<small class="locerr">${esc(LOC.err)}</small>`:''}</span><button type="button" class="btn small" data-locstop>Stop</button></p>`
+      :`<p class="muted" style="margin:0 0 8px">Let the crew see where you are on a map. You choose how long.</p><div class="planbar"><button type="button" class="btn small primary" data-locshare="60">Share for 1 hour</button><button type="button" class="btn small" data-locshare="day">Until tonight</button></div>`}
+    ${L.length?`<div class="map locmap"></div><ul class="loclist">${locRows()}</ul>`:`<p class="muted" style="margin:8px 0 0">Nobody’s sharing their location right now.</p>`}
+    <p class="hint" style="margin:8px 0 0">Your phone only sends your spot while Ride Together is open on screen. Lock it or switch apps and the crew sees your last spot and how long ago. Only people on this tour can see it.</p></div>`; }
+async function drawLocMap(){ const el=$('.locmap'); if(!el||el._drawn)return; el._drawn=true;
+  try{ await loadLeaflet(); }catch(e){ el.outerHTML='<p class="muted">The map couldn’t load. Check your signal.</p>'; return; }
+  if(!document.body.contains(el))return;
+  if(LOC.map)try{ LOC.map.remove(); }catch(e){}
+  const m=LOC.map=L.map(el,{scrollWheelZoom:false,tap:true}); LOC.marks={}; LOC.fitted=false;
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(m);
+  locMarks(); }
+function locMarks(){ const m=LOC.map; if(!m||!document.body.contains(m.getContainer()))return; const L_=locList(), keep=new Set();
+  L_.forEach(x=>{ keep.add(x.uid); const col=AV_COLOURS.includes(x.colour)?`var(--${x.colour})`:'#111113', you=x.uid===myUid(), ini=(you?'You':(x.name||'?'))[0].toUpperCase();
+    const html=`<span class="${locStale(x)?'stale':''}" style="--c:${col}">${esc(you?'Me':ini)}</span>`, pop=`<b>${you?'You':esc(x.name||'Rider')}</b><br>${esc(locAgo(x))}`;
+    const k=LOC.marks[x.uid]; if(k){ k.setLatLng([+x.lat,+x.lon]); k.setIcon(L.divIcon({className:'lk',html,iconSize:[34,34],iconAnchor:[17,17]})); k.setPopupContent(pop); }
+    else LOC.marks[x.uid]=L.marker([+x.lat,+x.lon],{icon:L.divIcon({className:'lk',html,iconSize:[34,34],iconAnchor:[17,17]})}).bindPopup(pop).addTo(m); });
+  Object.keys(LOC.marks).forEach(u=>{ if(!keep.has(u)){ m.removeLayer(LOC.marks[u]); delete LOC.marks[u]; } });
+  const pts=L_.map(x=>[+x.lat,+x.lon]);
+  if(!LOC.fitted&&pts.length){ LOC.fitted=true; if(pts.length>1)m.fitBounds(L.latLngBounds(pts),{padding:[30,30],maxZoom:14}); else m.setView(pts[0],13); } }
+/* a location update redraws just the list and markers (not the whole screen) when nothing else changed */
+function locRefresh(){ const ul=$('.loccard .loclist'), had=!!ul, has=locList().length>0;
+  if(had!==has){ render(); return; } if(ul)ul.innerHTML=locRows(); locMarks(); }
+{ const _dm=drawMaps; drawMaps=function(){ _dm(); drawLocMap(); }; }
+setInterval(()=>{ if($('.loccard'))locRefresh(); if(LOC.watch!=null&&Date.now()>LOC.until)locStop(true); },60e3);
+document.addEventListener('click',e=>{ const s=e.target.closest('[data-locshare]'); if(s){ locStart(s.dataset.locshare); return; }
+  if(e.target.closest('[data-locstop]'))locStop(false); });

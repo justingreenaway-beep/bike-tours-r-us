@@ -2,7 +2,7 @@
    Tours live in Firestore: tours/{tourId} with days, stops, bakeries, nights and announcements sub-collections.
    Editors (set once in Firestore at admins/editors) see the Plan tab; riders see published tours they're a member of. */
 'use strict';
-const APP_VERSION='5.6';
+const APP_VERSION='5.7';
 const $=(q,r=document)=>r.querySelector(q), $$=(q,r=document)=>[...r.querySelectorAll(q)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const COLOURS=['blue','orange','green','purple','red'];
@@ -35,7 +35,7 @@ function myName(){ const t=S.tour; const c=t&&(t.crew||[]).find(x=>x.email&&x.em
 const stamp=()=>({updatedBy:myName(),updatedAt:FB.now()});
 const daysSorted=()=>{ const d=S.days.slice().sort((a,b)=>a.order-b.order); return S.tour&&S.tour.kind==='day'?d.slice(0,1):d; }; // a day ride shows only its first day (others are kept, hidden)
 /* tour features (v4.15): tours/{t}.features {key:false} turns one off; missing = on */
-const FEATURES=[['bakeries','Bakeries','Bakery lists, passport, leaderboard and awards'],['court','Koala Court','The Court tab, charges and rulings'],['nights','Nights','Beds, rooms and dinners'],['trivia','Trivia','A quiz from the stops’ “Did you know?” facts'],['photos','Photo wall','Riders’ photos on stops and the wall'],['live','“We’re here” tracker','The live position on the roadbook and Today'],['weather','Weather','Forecasts on stops and Home'],['checklist','Pre-ride checklist','Ticks on Home in the week before'],['wrapped','Wrapped','Picture cards when the tour’s over']];
+const FEATURES=[['bakeries','Bakeries','Bakery lists, passport, leaderboard and awards'],['court','Koala Court','The Court tab, charges and rulings'],['nights','Nights','Beds, rooms and dinners'],['trivia','Trivia','A quiz from the stops’ “Did you know?” facts'],['photos','Photo wall','Riders’ photos on stops and the wall'],['live','Live tracking','“We’re here” on the roadbook, and riders sharing their location on Today'],['weather','Weather','Forecasts on stops and Home'],['checklist','Pre-ride checklist','Ticks on Home in the week before'],['wrapped','Wrapped','Picture cards when the tour’s over']];
 function feat(k){ const f=S.tour&&S.tour.features; return !f||f[k]!==false; }
 const DAY_RIDE_OFF={nights:false,court:false,wrapped:false};
 // stops of a day; opt = a route option (null = all), grp = a group id (undefined = every stop, null = only the stops everyone shares)
@@ -906,7 +906,7 @@ function setCrew(crew,editors){ // keeps memberEmails and editors in step with t
 document.addEventListener('click',async e=>{
   const a=e.target.closest('[data-act]'); const act=a&&a.dataset.act;
   if(act==='recheck'){ toast('Checking\u2026'); return enter(S.user); }
-  if(act==='signout'){ closeDlg(); S.unsub.forEach(f=>{try{f()}catch(x){}}); await FB.signOut(); return }
+  if(act==='signout'){ closeDlg(); if(typeof locStop==='function'&&LOC.watch!=null)await locStop(false,true); S.unsub.forEach(f=>{try{f()}catch(x){}}); await FB.signOut(); return }
   if(act==='newtour')return newTourDialog();
   if(act==='deltour')return deleteTourDialog();
   if(act==='deltourgo')return deleteTour();
@@ -1296,7 +1296,7 @@ async function deleteAccount(){
       const photos=await mine('wall'), finds=await mine('extras'), ops=[];
       photos.forEach(id=>ops.push({op:'del',path:`tours/${t.id}/wallfull/${id}`},{op:'del',path:`tours/${t.id}/wall/${id}`}));
       finds.forEach(id=>ops.push({op:'del',path:`tours/${t.id}/extras/${id}`}));
-      ops.push({op:'del',path:`tours/${t.id}/riders/${uid}`});
+      ops.push({op:'del',path:`tours/${t.id}/riders/${uid}`},{op:'del',path:`tours/${t.id}/live/loc-${uid}`}); // v5.7: a shared location too
       try{ for(let i=0;i<ops.length;i+=20)await FB.batch(ops.slice(i,i+20)); }catch(x){}
       // editors who don't own the tour take themselves off its crew and editors list
       if(t.ownerUid!==uid&&(t.editors||[]).map(lc).includes(email)){ const crew=(t.crew||[]).filter(c=>lc(c.email)!==email);
