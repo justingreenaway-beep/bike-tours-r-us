@@ -1362,3 +1362,17 @@ details.sfmore summary,details.bakmap summary{text-decoration:underline;text-dec
 .sugcard span{display:flex;flex-direction:column;min-width:0}
 .sugcard small{color:var(--color-text-muted);font-size:12.5px;line-height:1.4}
 .sugcard.got{opacity:.55;cursor:default}
+
+/* v5.9: Get started guide */
+.gs{text-align:center}
+.gstop{display:flex;justify-content:space-between;align-items:center;margin:-4px 0 8px;text-align:left}
+.gsn{font:500 11px/1 var(--font-mono);letter-spacing:.06em;color:var(--color-text-muted)}
+.gsic{width:64px;height:64px;margin:6px auto 12px;border-radius:50%;display:grid;place-items:center;background:var(--color-surface-sunken,var(--soft));border:1px solid var(--color-border)}
+.gsic svg{width:30px;height:30px}
+.gs h3{margin:0 0 8px}
+.gs p{margin:0 auto 10px;max-width:34ch;line-height:1.5}
+.gs .gstab{font-size:13px;color:var(--color-text-muted)}
+.gsdots{display:flex;justify-content:center;gap:6px;margin:12px 0 4px}
+.gsdots i{width:6px;height:6px;border-radius:50%;background:var(--color-border)}
+.gsdots i.on{background:var(--color-text);width:16px;border-radius:3px}
+.gs .dbtns{justify-content:center}
