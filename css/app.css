@@ -1381,3 +1381,6 @@ details.sfmore summary,details.bakmap summary{text-decoration:underline;text-dec
 .factbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:-4px 0 10px}
 .factbar small{color:var(--color-text-muted);font-size:12.5px;flex:1;min-width:12em}
 .fact .factsrc{font-size:12px;color:var(--color-text-muted);margin:6px 0 0}
+
+/* v5.10.1: Profile > My tours drop-down */
+.ptsel{margin:12px 0 4px}
