@@ -2,7 +2,7 @@
    Tours live in Firestore: tours/{tourId} with days, stops, bakeries, nights and announcements sub-collections.
    Editors (set once in Firestore at admins/editors) see the Plan tab; riders see published tours they're a member of. */
 'use strict';
-const APP_VERSION='5.9';
+const APP_VERSION='5.9.1';
 const $=(q,r=document)=>r.querySelector(q), $$=(q,r=document)=>[...r.querySelectorAll(q)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const COLOURS=['blue','orange','green','purple','red'];
@@ -687,11 +687,15 @@ function briefDialog(i){
    ${field('Dot points (one per line)','li',(c.li||[]).join('\n'),{area:true,max:2000})}
    <div class="dbtns"><button type="button" class="btn primary" data-save="brief" data-id="${isNew?'':i}">Save</button><button type="button" class="btn" data-close>Cancel</button>${isNew?'':`<button type="button" class="btn danger" data-del="brief|${i}">Delete</button>`}</div>`);
 }
+document.addEventListener('change',e=>{ if(!e.target.matches('#dlg [name="rpick"]'))return; const o=$('#rother'); if(!o)return; o.hidden=e.target.value!=='__other'; if(!o.hidden)setTimeout(()=>{ const i=o.querySelector('input'); if(i)i.focus(); },50); }); // v5.9.1
 function roleDialog(i){
   const isNew=i==null, r=isNew?{}:(S.tour.roles||[])[i]||{};
   dlg(`<h3>${isNew?'Add a role':'Edit role'}</h3>
    <label class="fl">Role<input name="role" list="rolelist" value="${esc(r.role||'')}" maxlength="60" placeholder="e.g. Koala Court judge"></label><datalist id="rolelist">${ROLE_PRESETS.map(x=>`<option value="${esc(x)}">`).join('')}</datalist>
-   <label class="fl">Who<input name="rname" list="crewlist" value="${esc(r.name||'')}" maxlength="60" placeholder="Pick from the crew"></label>${crewList('crewlist')}
+   ${(()=>{ const names=[...new Set((S.tour.crew||[]).map(c=>c.name).filter(Boolean))].sort((a,b)=>a.localeCompare(b)), cur=r.name||'', other=!!cur&&!names.includes(cur);
+     return `<label class="fl">Who<select name="rpick"><option value="">Not decided yet</option>${names.map(n=>`<option value="${esc(n)}"${n===cur?' selected':''}>${esc(n)}</option>`).join('')}<option value="__other"${other?' selected':''}>Someone else…</option></select></label>
+     ${names.length?'':'<p class="hint" style="margin:-4px 0 8px">Nobody’s on the crew list yet. Add riders in the crew list, or choose Someone else.</p>'}
+     <label class="fl" id="rother"${other?'':' hidden'}>Their name<input name="rname" value="${other?esc(cur):''}" maxlength="60" placeholder="e.g. a guide who isn’t riding"></label>`; })()}
    <div class="dbtns"><button type="button" class="btn primary" data-save="role" data-id="${isNew?'':i}">Save</button><button type="button" class="btn" data-close>Cancel</button>${isNew?'':`<button type="button" class="btn danger" data-del="role|${i}">Delete</button>`}</div>`);
 }
 function announceDialog(publishing){
@@ -1031,7 +1035,7 @@ async function doSave(btn){
   if(k==='role'||k==='brief'){
     const key=k==='brief'?'brief':'roles', arr=(S.tour[key]||[]).slice(), i=btn.dataset.id===''?null:+btn.dataset.id;
     let item;
-    if(k==='role'){ if(!val('role')){dlgError('Name the role.');return} item={role:val('role'),name:val('rname')}; }
+    if(k==='role'){ if(!val('role')){dlgError('Name the role.');return} const pk=val('rpick'); if(pk==='__other'&&!val('rname')){dlgError('Type their name, or pick someone from the crew.');return} item={role:val('role'),name:pk==='__other'?val('rname'):pk}; }
     else{ if(!val('h')){dlgError('Give the card a heading.');return} const ta=n=>($(`#dlg [name="${n}"]`)||{}).value||''; item={h:val('h'),p:paras(ta('p')),li:lines(ta('li'))}; }
     if(i==null)arr.push(item); else arr[i]=item;
     return save(()=>FB.update(`tours/${S.tourId}`,{[key]:arr,...stamp()}),k==='role'?'Role saved':'Brief saved');
