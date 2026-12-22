@@ -126,6 +126,7 @@ function planRoute(days,L){
         ${pact('stop',s.id,`<button type="button" class="ib" data-stopmenu="${esc(s.id)}" aria-label="More for ${esc(s.town)}"${L?' disabled':''}>⋯</button>`)}</div>`; }).join(''); })()||'<p class="muted">No stops yet. Use Suggest a route to plan it from a start and a finish, or Quick build to type the towns.</p>'}
     ${selBar('stop',st.map(s=>s.id),`<button type="button" class="btn primary small" data-act="addstop"${L?' disabled':''}>+ Add stop</button><button type="button" class="btn small" data-autoroute="${esc(day.id)}"${L?' disabled':''}>Suggest a route</button><button type="button" class="btn small" data-quickbuild="${esc(day.id)}"${L?' disabled':''}>Quick build</button>`,L)}
     ${byHand.length&&!L?`<p class="autonote">${byHand.length===1?`${esc(byHand[0].town)} keeps times set by hand`:`${byHand.length} stops keep times set by hand`}; the others are worked out from the leave time. <button type="button" class="linkb" data-autoall="${esc(day.id)}">Work ${byHand.length===1?'it':'them all'} out</button></p>`:''}
+    ${(()=>{ const nf=L?0:st.filter(x=>hasLL(x)&&!x.fact&&!x.timeNote).length; return nf?`<p class="autonote">${nf===1?'1 stop has':`${nf} stops have`} no “Did you know?” fact. <button type="button" class="linkb" data-factsall="${esc(day.id)}">Find ${nf===1?'one':'them'} on Wikipedia</button></p>`:''; })()}
     ${day.estimatedAt?`<p class="edited">Distances worked out ${ago(day.estimatedAt)} by OpenStreetMap routing${day.fixedFigures?'; the day’s own figures are kept':''}.</p>`:''}</div>`;
   return h;
 }
@@ -323,7 +324,7 @@ function stopDialog(stop,ctx){
   const prev=at>=0?st[at]:null, next=isNew?st[at+1]||null:st[st.findIndex(s=>s.id===stop.id)+1]||null;
   SF.ctx={isNew,id:stop.id||null,dayId,prev,next,path:st,key:pathKey(G.length?(sg||G[0].id):undefined,so||popt),after:isNew?(ctx.first?'__first':ctx.after||null):null}; SF.leg=null; SF.sugA=null; SF.sugD=null; SF.opts=[];
   SF.picked=hasLL(stop)?{name:stop.town,area:'',lat:stop.lat,lon:stop.lon,...(stop.place?{poi:true,kind:stop.place.kind,near:stop.place.near,osm:stop.place.osm}:{})}:null; SF.pois=null; SF.poiQ='';
-  const pl=stop.place||{};
+  const pl=stop.place||{}; if(typeof FF!=='undefined')FF.key=''; // v5.10: a fresh "Find a fact"
   const common=G.length?[...COMMON_TAGS,'Meet up','Split']:COMMON_TAGS, tags=new Set(stop.tags||[]), extra=TAGS.filter(t=>!common.includes(t)), showExtra=extra.some(t=>tags.has(t));
   dlg(`<h3>${isNew?'Add a stop':'Edit stop'}</h3>${prev?`<p class="muted" style="margin:-2px 0 8px;font-size:13px">After ${esc(prev.town)}${next?`, before ${esc(next.town)}`:''}</p>`:''}
    <label class="fl">Town or place<input name="town" value="${esc(stop.town||'')}" maxlength="120" placeholder="A town or a place, e.g. Gundagai or Dog on the Tuckerbox" autocomplete="off"></label>
@@ -341,6 +342,8 @@ function stopDialog(stop,ctx){
      ${field('Roads to get there','road',stop.road,{ph:'e.g. Wee Jasper Rd'})}
      ${field('Note','note',stop.note,{area:true,max:400,ph:'What riders should know about this stop'})}
      ${field('"Did you know?" fact','fact',stop.fact,{area:true,max:300})}
+     <div class="factbar"><button type="button" class="btn small" data-factfind>Find a fact</button><small id="factsrc">${stop.factSrc&&stop.factSrc.url?`From Wikipedia: <a href="${esc(stop.factSrc.url)}" target="_blank" rel="noopener">${esc(stop.factSrc.title||'the article')}</a>`:'From Wikipedia, for this town or place'}</small></div>
+     <input type="hidden" name="factsrc" value="${esc(stop.factSrc?JSON.stringify(stop.factSrc):'')}">
      ${field('Where we’re staying (overnight stops)','stay',stop.stay,{ph:'e.g. Riverside Motel, 12 Main St'})}
      ${field('Fuel note','fuelKm',stop.fuelKm,{ph:'e.g. 118 km'})}
      ${stop.timeNote?field('Imported time text (clear it to use the times above)','timeNote',stop.timeNote):''}
@@ -994,3 +997,77 @@ document.addEventListener('click',async e=>{ const b=e.target.closest('[data-aut
   if(!confirm(`Work out the times for ${list.length===1?list[0].town:`${list.length} stops`}? ${list.length===1?'Its':'Their'} own times are replaced.`))return;
   try{ await FB.batch(list.map(s=>({op:'set',path:tp('stops',s.id),data:{timeMode:'auto',...stamp()},merge:true}))); list.forEach(s=>{ s.timeMode='auto'; });
     toast('Working out the times…'); scheduleAutoEstimate(day.id,200); }catch(x){ toast('Couldn’t change that. Check your signal.'); } });
+
+/* ---------- v6.0: "Did you know?" facts from Wikipedia ----------
+   For a stop with a location: find its Wikipedia article (the exact name, then the name with each state, nearest within
+   30 km, or 12 km for a place; else a nearby article whose title matches), read the whole article (no reference/list
+   sections) and rank its sentences: dates, "first", "named", "gold" and the like up; census, council and "located in" down.
+   The best one fills an empty fact; the stop form's "Find a fact" can step through the next best. A fact from Wikipedia
+   keeps stop.factSrc {title,url} and the roadbook links it ("From Wikipedia", CC BY-SA). Facts people write are never
+   replaced. New stops are filled in after each automatic re-route (autoFacts); Plan > Route has "Find facts" for the rest. */
+const WIKI='https://en.wikipedia.org/w/api.php?format=json&origin=*&';
+const AU_STATES=['New South Wales','Victoria','Queensland','South Australia','Western Australia','Tasmania','Northern Territory','Australian Capital Territory'];
+const WK={cache:new Map(),tried:new Set(),busy:{}};
+const wbase=t=>String(t||'').toLowerCase().replace(/\s*\([^)]*\)/g,'').replace(/,.*$/,'').trim();
+async function wikiGet(q){ const r=await fetch(WIKI+q); if(!r.ok)throw new Error('Wikipedia '+r.status); return r.json(); }
+async function wikiFind(name,lat,lon,poi){
+  const titles=[name,...AU_STATES.map(s=>`${name}, ${s}`)].join('|');
+  const j=await wikiGet(`action=query&prop=coordinates%7Cpageprops&ppprop=disambiguation%7Cwikibase_item&colimit=max&redirects=1&titles=${encodeURIComponent(titles)}`);
+  const pages=Object.values((j.query&&j.query.pages)||{}).filter(p=>p.missing===undefined&&!(p.pageprops&&p.pageprops.disambiguation!==undefined));
+  // many town articles keep their coordinates in Wikidata, not Wikipedia
+  for(const p of pages){ if((p.coordinates||[]).length||!(p.pageprops&&p.pageprops.wikibase_item))continue;
+    try{ const r=await fetch(`https://www.wikidata.org/w/api.php?action=wbgetclaims&format=json&origin=*&property=P625&entity=${p.pageprops.wikibase_item}`), w=await r.json();
+      const v=w.claims&&w.claims.P625&&w.claims.P625[0].mainsnak.datavalue.value; if(v)p.coordinates=[{lat:v.latitude,lon:v.longitude}]; }catch(e){} }
+  const near=pages.map(p=>{ const q=(p.coordinates||[])[0]; return q?{t:p.title,d:kmBetween({lat,lon},{lat:q.lat,lon:q.lon})}:null; })
+    .filter(x=>x&&x.d<(poi?12:30)).sort((a,b)=>a.d-b.d)[0];
+  if(near)return near.t;
+  const g=await wikiGet(`action=query&list=geosearch&gscoord=${(+lat).toFixed(5)}%7C${(+lon).toFixed(5)}&gsradius=${poi?3000:10000}&gslimit=30`), n=name.toLowerCase();
+  const h=((g.query&&g.query.geosearch)||[]).find(p=>{ const b=wbase(p.title); return b===n||(poi&&b.length>4&&(b.includes(n)||n.includes(b))); });
+  return h?h.title:null; }
+const FACT_UP=/\b(first|oldest|largest|longest|biggest|tallest|highest|famous|known for|named|renamed|built|discovered|home to|birthplace|record|gold|bushranger|only|original|legend|song|poem|flood|statue|explorer|convict|heritage|founded)\b/i;
+const FACT_DOWN=/\b(population|census|local government|postcode|electorate|council|shire|ward)\b/i;
+function factPick(text,name){
+  const body=String(text||'').split(/\n==+ ?(See also|References|Notes|External links|Further reading|Gallery|Climate|Demographics|Population|Notable people|Sport|Sports|Education|Media|Transport|Governance|Politics)/)[0];
+  const ss=body.replace(/==+[^=\n]+==+/g,' ').replace(/\s*\([^)]*[ˈəɪʊæɒʃʒθðŋː][^)]*\)/g,'').replace(/\s+/g,' ').split(/(?<=[.!?])\s+(?=[A-Z"“])/);
+  const nm=String(name||'').toLowerCase();
+  return ss.map((s,i)=>{ s=s.trim(); let v=0; if(i===0)v-=2; if(s.length<50||s.length>260)v-=9; if(/[:;]$|:\s/.test(s))v-=9; if(/^(It|This|These|They|He|She)\b/.test(s))v-=2;
+    if(/\b1[6-9]\d\d\b/.test(s))v+=3; if(FACT_UP.test(s))v+=2; if(FACT_DOWN.test(s))v-=8; if(/\b(is located|situated|lies|region)\b/i.test(s))v-=3; if(/\bkm\b|kilometres/i.test(s))v-=1;
+    if(nm&&s.toLowerCase().includes(nm))v+=1; return {v,s,i}; }).filter(x=>x.v>0).sort((a,b)=>b.v-a.v||a.i-b.i).map(x=>x.s).slice(0,5); }
+/* {title,url,list} for a stop, or null; cached per name and place */
+async function wikiFacts(name,lat,lon,poi){ if(!name||!isFinite(lat)||!isFinite(lon))return null;
+  const key=`${name}|${(+lat).toFixed(2)}|${(+lon).toFixed(2)}`; if(WK.cache.has(key))return WK.cache.get(key);
+  const t=await wikiFind(name,+lat,+lon,poi); let out=null;
+  if(t){ const j=await wikiGet(`action=query&prop=extracts%7Cinfo&inprop=url&explaintext=1&exsectionformat=wiki&redirects=1&titles=${encodeURIComponent(t)}`);
+    const p=Object.values((j.query&&j.query.pages)||{})[0]||{}, list=factPick(p.extract,wbase(p.title||t));
+    if(list.length)out={title:p.title||t,url:p.fullurl||`https://en.wikipedia.org/wiki/${encodeURIComponent((p.title||t).replace(/ /g,'_'))}`,list}; }
+  WK.cache.set(key,out); return out; }
+const factName=s=>s.place&&s.town?s.town:String(s.town||'').replace(/\s*\(.*\)$/,'');
+/* fill in empty facts on a day's stops, one stop at a time (Wikipedia asks apps to go gently) */
+async function autoFacts(dayId,loud){ if(!S.editor||locked()||WK.busy[dayId]||!navigator.onLine)return 0; WK.busy[dayId]=true; let n=0, looked=0;
+  try{ const todo=stopsOf(dayId).filter(s=>hasLL(s)&&!s.fact&&!s.timeNote&&(loud||!WK.tried.has(s.id+'|'+s.town)));
+    for(const s of todo){ WK.tried.add(s.id+'|'+s.town); looked++; if(loud)toast(`Looking up ${s.town} (${looked} of ${todo.length})…`);
+      let f=null; try{ f=await wikiFacts(factName(s),+s.lat,+s.lon,!!s.place); }catch(e){ if(loud)toast('Couldn’t reach Wikipedia. Try again later.'); break; }
+      const cur=S.stops.find(x=>x.id===s.id); if(!f||!cur||cur.fact)continue;
+      try{ await FB.set(tp('stops',s.id),{fact:f.list[0].slice(0,300),factSrc:{title:f.title,url:f.url},...stamp()},true); n++; }catch(e){}
+      await new Promise(r=>setTimeout(r,400)); }
+    if(loud)toast(n?`Added ${n} “Did you know?” fact${n===1?'':'s'} from Wikipedia. Tap a stop to change one.`:'Wikipedia didn’t have anything for those stops.');
+  }finally{ WK.busy[dayId]=false; }
+  return n; }
+{ const _ae=autoEstimate; autoEstimate=async function(dayId){ await _ae(dayId); setTimeout(()=>autoFacts(dayId),300); }; }
+document.addEventListener('click',e=>{ const b=e.target.closest('[data-factsall]'); if(b){ b.disabled=true; autoFacts(b.dataset.factsall,true); } });
+/* stop form: "Find a fact" (and "Another one") */
+const FF={i:0,res:null,key:''};
+async function factFind(btn){ const name=val('town'), lat=Number(val('lat')), lon=Number(val('lon')), poi=!!val('pkind'), out=$('#factsrc');
+  if(!name||!val('lat')){ out.innerHTML='Pick the town or place first, so the app knows where to look.'; return; }
+  const key=`${name}|${lat}|${lon}`;
+  if(FF.key!==key){ FF.key=key; FF.i=0; btn.disabled=true; btn.textContent='Looking…';
+    try{ FF.res=await wikiFacts(name,lat,lon,poi); }catch(e){ FF.res=undefined; } btn.disabled=false; }
+  else FF.i++;
+  if(FF.res===undefined){ FF.key=''; btn.textContent='Find a fact'; out.textContent='Couldn’t reach Wikipedia. Check your signal.'; return; }
+  if(!FF.res){ btn.textContent='Find a fact'; out.textContent=`Wikipedia doesn’t have anything on ${name}. Write your own.`; return; }
+  const L=FF.res.list, s=L[FF.i%L.length], ta=$('#dlg [name="fact"]'); ta.value=s.slice(0,300); FF.last=ta.value;
+  $('#dlg [name="factsrc"]').value=JSON.stringify({title:FF.res.title,url:FF.res.url});
+  btn.textContent=L.length>1?`Another one (${FF.i%L.length+1} of ${L.length})`:'Find a fact';
+  out.innerHTML=`From Wikipedia: <a href="${esc(FF.res.url)}" target="_blank" rel="noopener">${esc(FF.res.title)}</a>. Change it however you like.`; }
+document.addEventListener('click',e=>{ const b=e.target.closest('[data-factfind]'); if(b)factFind(b); });
+document.addEventListener('input',e=>{ if(!e.target.matches('#dlg [name="fact"]'))return; const h=$('#dlg [name="factsrc"]'); if(h&&e.target.value!==FF.last&&h.value){ h.value=''; const o=$('#factsrc'); if(o)o.textContent='Your own words now, so it won’t say it’s from Wikipedia.'; } });

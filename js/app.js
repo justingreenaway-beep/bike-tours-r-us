@@ -2,7 +2,7 @@
    Tours live in Firestore: tours/{tourId} with days, stops, bakeries, nights and announcements sub-collections.
    Editors (set once in Firestore at admins/editors) see the Plan tab; riders see published tours they're a member of. */
 'use strict';
-const APP_VERSION='5.9.1';
+const APP_VERSION='5.10';
 const $=(q,r=document)=>r.querySelector(q), $$=(q,r=document)=>[...r.querySelectorAll(q)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const COLOURS=['blue','orange','green','purple','red'];
@@ -294,7 +294,7 @@ function stopCard(s,k,day,extra){
     <div class="town">${esc(s.town)}</div>${s.place?`<div class="poi">${esc(placeLine(s))}</div>`:''}${s.timeNote?`<div class="time">${esc(s.timeNote)}</div>`:''}
     ${s.road?`<div class="road">${esc(s.road)}</div>`:''}${tags?`<div class="tags">${tags}</div>`:''}${extra||''}
     ${s.note?`<p class="note">${esc(s.note)}</p>`:''}${s.stay?`<div class="stay">${esc(s.stay)}</div>`:''}${s.ref?`<p class="ref">${esc(s.ref)}</p>`:''}
-    ${s.fact?`<details class="fact" data-k="f-${esc(s.id)}"><summary>Did you know?</summary><p>${esc(s.fact)}</p></details>`:''}
+    ${s.fact?`<details class="fact" data-k="f-${esc(s.id)}"><summary>Did you know?</summary><p>${esc(s.fact)}</p>${s.factSrc&&s.factSrc.url?`<p class="factsrc">From <a href="${esc(s.factSrc.url)}" target="_blank" rel="noopener">Wikipedia</a></p>`:''}</details>`:''}
     ${bl||s.audit||(R_&&!s.ref&&!s.place)?`<details class="audit" data-k="a-${esc(s.id)}"><summary>Bakery audit${bl?` (${(bl.match(/<li>/g)||[]).length})`:''}</summary>${s.audit?`<p class="verdict">${esc(s.audit)}</p>`:''}${R_?rideAuditBits(s):''}${bl?`<ol class="bk">${bl}</ol>`:''}</details>`:''}
     ${R_?rideStopBits(s,day):''}
   </div></li>`;
@@ -1084,6 +1084,8 @@ async function doSave(btn){
       tags:$$('#dlg input[name="tag"]:checked').map(x=>x.value),option:val('option')?Number(val('option')):null,note:val('note'),fact:val('fact'),stay:val('stay'),
       lat:num(val('lat')),lon:num(val('lon')),...stamp()};
     if($('#dlg [name="timeNote"]')) data.timeNote=val('timeNote');
+    if($('#dlg [name="factsrc"]')){ let fs=null; try{ fs=JSON.parse(val('factsrc')||'null'); }catch(e){} data.factSrc=data.fact&&fs?fs:null; } // v5.10: a fact from Wikipedia
+    if(existing&&existing.town!==data.town&&existing.factSrc&&data.factSrc&&data.fact===existing.fact){ data.fact=''; data.factSrc=null; } // a new town: the old town's Wikipedia fact goes (and is looked up again)
     if($('#dlg [name="pkind"]')) data.place=val('pkind')?{kind:val('pkind'),near:val('pnear'),osm:val('posm')}:null; // v5.2: a point of interest, not a town
     if($('#dlg [name="sgroup"]')) data.group=val('sgroup')||null; // v4.27: the group this stop is for (empty = everyone)
     const dayId=existing?existing.dayId:S.planDay, after=btn.dataset.after||null, next=btn.dataset.next==='1';
