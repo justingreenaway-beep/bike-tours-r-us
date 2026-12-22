@@ -1,5 +1,5 @@
 // =====================================================================================
-// Ride Together (Bike Tours R Us 2027 app): Firestore rules ADDITIONS. Version 5 (app v5.7: shared locations are each rider's own; v4.22: crew updates; v4.18: reports; v4.14: per-tour owners and editors).
+// Ride Together (Bike Tours R Us 2027 app): Firestore rules ADDITIONS. Version 6 (app v5.11: requests to join; v5.7: shared locations are each rider's own; v4.22: crew updates; v4.18: reports; v4.14: per-tour owners and editors).
 //
 // Your Firebase project already has rules for the 2026 crew app (isCrew(), /crew, /wall, /live).
 // KEEP those exactly as they are, so the 2026 app keeps working.
@@ -69,10 +69,14 @@
       // delete a tour: its owner or an admin
       allow delete: if isAdmin() || (signedInWithEmail() && verified() && resource.data.get('ownerUid', '') == request.auth.uid);
 
-      // everything inside a tour: editors change it; riders and editors read it (except reports: editors only)
+      // everything inside a tour: editors change it; riders and editors read it (except reports and requests: editors only)
       match /{rest=**} {
-        allow read: if canEdit(t) || (onTour(t) && rest[0] != 'reports');
+        allow read: if canEdit(t) || (onTour(t) && !(rest[0] in ['reports', 'requests']));
         allow write: if canEdit(t);
+      }
+      // requests to join (app v5.11): anyone signed in can ask for themselves; editors read and answer them (above)
+      match /requests/{uid} {
+        allow create: if signedInWithEmail() && request.auth.uid == uid && request.resource.data.email == myEmail();
       }
       // reports about photos and charges (app v4.18): any rider can send one as themselves; editors read and close them
       match /reports/{id} {
