@@ -1,0 +1,15 @@
+{
+  "appId": "com.ridetogether.app",
+  "appName": "Ride Together",
+  "webDir": "www",
+  "ios": {
+    "contentInset": "never"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchAutoHide": false,
+      "backgroundColor": "#111113",
+      "showSpinner": false
+    }
+  }
+}
