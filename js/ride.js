@@ -354,11 +354,9 @@ function boardRows(){
     const per={}; groupDays().forEach(d=>{ const di=new Set(dayBakIds(d)); per[d.id]=t.filter(n=>di.has(n)).length; });
     return {id:v.id,name:v.name,t:t.length,r:Object.keys(v.ratings||{}).length,q,per,mine:v.id===myUid()}; }).sort((a,b)=>b.t-a.t||b.r-a.r||a.name.localeCompare(b.name)); // bakeries ticked, then bakeries scored
 }
-const BEST_MIN=3; // Best bakery needs scores from at least this many riders
-function awards(){ // v4.19: one award (Best bakery); the trivia champion lives in the Trivia section
+function awards(){ // v4.19: one award (Best bakery); the trivia champion lives in the Trivia section. v5.8.1: no minimum number of riders
   const ent=Object.entries(crewAvg()).filter(([id])=>bakById(id)), rows=boardRows();
-  const bo=ent.filter(([,v])=>v.c>=BEST_MIN).sort((a,b)=>b[1].a-a[1].a||b[1].c-a[1].c)[0]||null;
-  const near=ent.filter(([,v])=>v.c<BEST_MIN).sort((a,b)=>b[1].c-a[1].c||b[1].a-a[1].a)[0]||null;
+  const bo=ent.filter(([,v])=>v.c>0).sort((a,b)=>b[1].a-a[1].a||b[1].c-a[1].c)[0]||null, near=null;
   const quizTop=rows.filter(r=>r.q>0).sort((a,b)=>b.q-a.q)[0];
   return {bo,near,rows,quizTop,B:x=>x&&bakById(x[0])};
 }
@@ -372,10 +370,10 @@ function rideBakeries(){
     <div class="ppbig"><b>${mine}</b><span>of ${ids.length} bakeries on the group route</span></div>
     <div class="pdays">${groupDays().map(d=>{ const di=dayBakIds(d), you=di.filter(id=>m.ticks[id]).length, top=rows.filter(r=>r.per[d.id]>0).sort((a,c)=>c.per[d.id]-a.per[d.id])[0];
       return `<div class="pday" style="--c:var(--${esc(d.colour||'blue')})"><h3>${esc(d.label)}</h3><div class="bar"><i style="width:${di.length?Math.round(you/di.length*100):0}%"></i></div><small>You: ${you} of ${di.length}</small><small>Leader: ${top?esc(top.name)+' ('+top.per[d.id]+')':'nobody yet'}</small></div>`; }).join('')}</div>
-    <div class="bkrules"><span class="bkh">How it works</span><p><b>Tick</b> a bakery in the roadbook when you eat there, then <b>score</b> it out of 10.</p><p><b>Best bakery</b> goes to the crew\u2019s highest average score, from at least ${BEST_MIN} riders.</p></div></section>
+    <div class="bkrules"><span class="bkh">How it works</span><p><b>Tick</b> a bakery in the roadbook when you eat there, then <b>score</b> it out of 10.</p><p><b>Best bakery</b> goes to the crew\u2019s highest average score. On a tie, the one more riders scored wins.</p></div></section>
     <section class="sec"><h2>Leaderboard</h2><div class="lbwrap">${rows.length?`<table class="lb"><thead><tr><th></th><th>Rider</th><th>Bakeries</th><th>Rated</th></tr></thead><tbody>${rows.map((r,i)=>`<tr class="${r.mine?'mine':''}"><td class="pos">${i+1}</td><td>${personBtn(r.name)}</td><td><b>${r.t}</b></td><td>${r.r}</td></tr>`).join('')}</tbody></table>`:'<p class="muted">No one on the board yet. Tick a bakery to get started.</p>'}</div></section>
     <section class="sec"><h2>Best bakery</h2><div class="awards one">
-      ${aw(`Best bakery of ${esc(S.tour.name||'the tour')}`,A.bo&&b(A.bo).name,A.bo?`${esc(b(A.bo).town)} · crew average ${A.bo[1].a.toFixed(1)}/10 from ${A.bo[1].c} riders`:(A.near?`Closest so far: ${esc(b(A.near).name)}, scored by ${A.near[1].c} of the ${BEST_MIN} riders needed`:`Needs scores from at least ${BEST_MIN} riders`))}</div></section>
+      ${aw(`Best bakery of ${esc(S.tour.name||'the tour')}`,A.bo&&b(A.bo).name,A.bo?`${esc(b(A.bo).town)} · crew average ${A.bo[1].a.toFixed(1)}/10 from ${A.bo[1].c} rider${A.bo[1].c===1?'':'s'}`:'No bakeries scored yet')}</div></section>
     <section class="sec"><h2>What I\u2019ve tried</h2><ul class="tried">${tried.length?tried.map(x=>`<li>${esc(x.name)}${m.ratings[x.id]?` <b>${m.ratings[x.id]}/10</b>`:''} <span class="muted">${esc(x.town)}</span></li>`).join(''):'<li class="muted" style="list-style:none;margin-left:-18px">Nothing ticked yet.</li>'}</ul>
       <div class="planbar"><button type="button" class="btn" data-wrapped="me">My Wrapped</button><button type="button" class="btn" data-wrapped="crew">Crew Wrapped</button>${tried.length||Object.keys(m.quiz).length?'<button type="button" class="btn small danger" data-ride="resetme">Clear my ticks and scores</button>':''}</div></section>`;
 }
@@ -716,7 +714,7 @@ if(S.tour.kind==='day'&&stops.length>1){ // the route as a line of towns
     if(km)stats.push([Math.round(km).toLocaleString(),'km']); else { const nT=new Set(stops.map(s2=>s2.town)).size; if(nT)stats.push([String(nT),nT===1?'town':'towns']); }
     if(BAK)stats.push([String(Object.keys(tc).length),Object.keys(tc).length===1?'bakery':'bakeries',WR.vis]);
     if(PHOTOS&&R.wall.length)stats.push([String(R.wall.length),R.wall.length===1?'photo':'photos']);
-    if(BAK){ const A=awards(), B=A.B; boxes.push(['Best bakery',A.bo?B(A.bo).name:(A.near?B(A.near).name:null),A.bo?`${B(A.bo).town}, crew average ${A.bo[1].a.toFixed(1)}/10 from ${A.bo[1].c} riders`:(A.near?`Crew favourite so far (${pl(A.near[1].c,'score')})`:'No bakeries scored')]); }
+    if(BAK){ const A=awards(), B=A.B; boxes.push(['Best bakery',A.bo?B(A.bo).name:(A.near?B(A.near).name:null),A.bo?`${B(A.bo).town}, crew average ${A.bo[1].a.toFixed(1)}/10 from ${pl(A.bo[1].c,'rider')}`:(A.near?`Crew favourite so far (${pl(A.near[1].c,'score')})`:'No bakeries scored')]); }
     if(COURT){ const wanted=Object.entries(ct).filter(([,v])=>v.tot>0).sort((a,b)=>b[1].tot-a[1].tot)[0];
       boxes.push(['Koala Court: most wanted',wanted?wanted[0]:'A clean tour',wanted?pl(wanted[1].tot,'point'):'No charges laid',WR.red]); }
   }
